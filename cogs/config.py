@@ -40,6 +40,8 @@ SETTINGS_TYPES: dict[str, type | tuple] = {
     "score_alert": int, "score_warn": int, "no_text_bonus": int,
     "message_min_length": int,
     "honeypot_channel_ids": list, "honeypot_score": int,
+    "raid_mode_enabled": bool, "raid_join_threshold": int, "raid_join_window": int,
+    "raid_slowmode_seconds": int, "raid_verification_level": str, "raid_cooldown_seconds": int,
     "image_max_size": int, "image_download_timeout": int, "max_ocr_length": int,
     "qr_enabled": bool, "qr_score": int,
     "attachment_scan_enabled": bool, "suspicious_extensions": list, "archive_extensions": list,
@@ -331,6 +333,15 @@ class Config(commands.Cog, name="Config"):
             return
         gc.set("honeypot_channel_ids", [channel.id])
         await interaction.followup.send(f"Honeypot channel set to {channel.mention}.", ephemeral=True)
+
+    @config.command(name="raid", description="Enable or disable automatic raid mode")
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.describe(enabled="Turn automatic raid mode on or off")
+    async def config_raid(self, interaction: discord.Interaction, enabled: bool) -> None:
+        await interaction.response.defer(ephemeral=True)
+        gc = get_guild_config(interaction.guild_id)
+        gc.set("raid_mode_enabled", enabled)
+        await interaction.followup.send(f"Raid mode {'enabled' if enabled else 'disabled'}.", ephemeral=True)
 
     # ── Actions ──────────────────────────────────────────────────────
 

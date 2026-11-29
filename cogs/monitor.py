@@ -21,6 +21,13 @@ _COOLDOWN_CLEANUP_INTERVAL = 600
 _REPORTED_MAX = 10000
 _ACTIONED_MAX = 10000
 _reported: OrderedDict[int, None] = OrderedDict()
+_VERIFICATION_LEVELS = {
+    "none": discord.VerificationLevel.none,
+    "low": discord.VerificationLevel.low,
+    "medium": discord.VerificationLevel.medium,
+    "high": discord.VerificationLevel.high,
+    "highest": discord.VerificationLevel.highest,
+}
 
 
 class Monitor(commands.Cog, name="Monitor"):
@@ -32,6 +39,8 @@ class Monitor(commands.Cog, name="Monitor"):
         self._cooldowns: dict[int, float] = {}
         self._last_cooldown_cleanup = 0.0
         self._actioned: OrderedDict[int, None] = OrderedDict()
+        self._joins: dict[int, list[float]] = {}
+        self._last_raid: dict[int, float] = {}
 
     async def cog_unload(self) -> None:
         await self.detector.close()
@@ -78,12 +87,16 @@ class Monitor(commands.Cog, name="Monitor"):
 
     # ── Alert embed ──────────────────────────────────────────────────
 
-    async def _send_alert(self, message: discord.Message, result: dict, gc) -> None:
+    def _alert_target(self, guild: discord.Guild, gc):
         ch_id = gc.get("alert_channel_id")
         target = self.bot.get_channel(ch_id) if ch_id else None
         if not target:
-            channels = gc.get("log_channel_names", ["logs", "admin", "alerts", "anti-scam"])
-            target = next((c for c in message.guild.text_channels if c.name in channels), None)
+            names = gc.get("log_channel_names", ["logs", "admin", "alerts", "anti-scam"])
+            target = next((c for c in guild.text_channels if c.name in names), None)
+        return target
+
+    async def _send_alert(self, message: discord.Message, result: dict, gc) -> None:
+        target = self._alert_target(message.guild, gc)
         if not target:
             return
 
@@ -111,6 +124,68 @@ class Monitor(commands.Cog, name="Monitor"):
             log.info("DM sent to %d guild=%d", message.author.id, message.guild.id)
         except discord.HTTPException:
             log.debug("DM blocked for %d guild=%d", message.author.id, message.guild.id)
+
+    # ── Raid mode ────────────────────────────────────────────────────
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member) -> None:
+        if member.bot:
+            return
+        gc = get_guild_config(member.guild.id)
+        if not gc.get("raid_mode_enabled", False):
+            return
+        now = time.time()
+        window = max(1, int(gc.get("raid_join_window", 60)))
+        threshold = max(1, int(gc.get("raid_join_threshold", 10)))
+        joins = [ts for ts in self._joins.get(member.guild.id, []) if now - ts <= window]
+        joins.append(now)
+        self._joins[member.guild.id] = joins
+        if len(joins) < threshold:
+            return
+        cooldown = int(gc.get("raid_cooldown_seconds", 600))
+        if now - self._last_raid.get(member.guild.id, 0) < cooldown:
+            return
+        self._last_raid[member.guild.id] = now
+        self._joins[member.guild.id] = []
+        try:
+            await self._trigger_raid(member.guild, gc, len(joins))
+        except Exception:
+            log.exception("Raid mode failed guild=%d", member.guild.id)
+
+    async def _trigger_raid(self, guild: discord.Guild, gc, joins: int) -> None:
+        window = int(gc.get("raid_join_window", 60))
+        seconds = max(0, min(int(gc.get("raid_slowmode_seconds", 30)), 21600))
+        log.warning("Raid mode triggered guild=%d joins=%d window=%d", guild.id, joins, window)
+
+        target = self._alert_target(guild, gc)
+        if target:
+            embed = discord.Embed(
+                title=t(gc, "raid.detected", joins=joins, window=window),
+                description=t(gc, "raid.applied", seconds=seconds),
+                colour=discord.Colour.dark_red(),
+                timestamp=discord.utils.utcnow(),
+            )
+            try:
+                await target.send(embed=embed)
+            except discord.HTTPException:
+                pass
+
+        me = guild.me
+        if seconds and me:
+            for channel in guild.text_channels:
+                if not channel.permissions_for(me).manage_channels:
+                    continue
+                try:
+                    await channel.edit(slowmode_delay=seconds, reason="ScamGuard raid mode")
+                except discord.HTTPException:
+                    continue
+
+        level = _VERIFICATION_LEVELS.get(str(gc.get("raid_verification_level", "high")).lower())
+        if level is not None and me and me.guild_permissions.manage_guild:
+            try:
+                await guild.edit(verification_level=level, reason="ScamGuard raid mode")
+            except discord.HTTPException:
+                pass
 
     # ── Main message handler ─────────────────────────────────────────
 
