@@ -113,15 +113,17 @@ class StatsManager:
             self._last_flush = time.time()
             self._dirty = False
 
-    def summary(self) -> str:
+    def summary(self, gc=None) -> str:
+        from core.i18n import t
+
         fields = (
-            ("Total scanned", self.data["total_scanned"]),
-            ("Scams detected", self.data["scam_detected"]),
-            ("Suspicious flagged", self.data["suspicious_detected"]),
-            ("Banned images", self.data["banned_images"]),
-            ("Actions taken", self.data["actions_taken"]),
-            ("Alerts confirmed", self.data.get("feedback_confirmed", 0)),
-            ("False positives", self.data.get("feedback_false_positive", 0)),
+            (t(gc, "stats.total_scanned"), self.data["total_scanned"]),
+            (t(gc, "stats.scams"), self.data["scam_detected"]),
+            (t(gc, "stats.suspicious"), self.data["suspicious_detected"]),
+            (t(gc, "stats.banned_images"), self.data["banned_images"]),
+            (t(gc, "stats.actions"), self.data["actions_taken"]),
+            (t(gc, "stats.confirmed"), self.data.get("feedback_confirmed", 0)),
+            (t(gc, "stats.false_positives"), self.data.get("feedback_false_positive", 0)),
         )
         return "\n".join(f"- **{k}:** {v}" for k, v in fields)
 

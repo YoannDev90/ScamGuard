@@ -13,6 +13,7 @@ from discord.ext import commands
 from core.commands import config
 from core.config import config as global_cfg
 from core.config import get_guild_config, VersionManager, clear_guild_config_cache
+from core.i18n import t
 
 log = logging.getLogger("bot.config")
 
@@ -223,10 +224,10 @@ class Config(commands.Cog, name="Config"):
 
         actions = gc.data.get("actions", {})
         act_lines = []
-        for t in ("scam", "suspicious", "banned_image"):
-            for i, a in enumerate(actions.get(t, [])):
+        for trigger in ("scam", "suspicious", "banned_image"):
+            for i, a in enumerate(actions.get(trigger, [])):
                 extra = ", ".join(f"{k}={v}" for k, v in a.items() if k != "type")
-                act_lines.append(f"`[{i}]` **{t}** → `{a['type']}` {extra}")
+                act_lines.append(f"`[{i}]` **{trigger}** → `{a['type']}` {extra}")
         act_text = "\n".join(act_lines) if act_lines else "No actions configured"
 
         settings_show = {
@@ -366,14 +367,14 @@ class Config(commands.Cog, name="Config"):
         triggers = [trigger] if trigger else ["scam", "suspicious", "banned_image"]
         total = 0
         embed = discord.Embed(title="Configured actions", colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
-        for t in triggers:
-            actions = gc.get_actions(t)
+        for trigger in triggers:
+            actions = gc.get_actions(trigger)
             total += len(actions)
             if actions:
                 lines = [f"`[{i}]` **{a['type']}** " + ", ".join(f"{k}={v}" for k, v in a.items() if k != "type") for i, a in enumerate(actions)]
-                embed.add_field(name=f"▸ {t} ({len(actions)})", value="\n".join(lines), inline=False)
+                embed.add_field(name=f"▸ {trigger} ({len(actions)})", value="\n".join(lines), inline=False)
             else:
-                embed.add_field(name=f"▸ {t}", value="None", inline=False)
+                embed.add_field(name=f"▸ {trigger}", value="None", inline=False)
         embed.set_footer(text=f"{total} action(s)")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
@@ -806,14 +807,15 @@ class SetupState:
             actions=actions,
         )
 
-    def summary(self) -> str:
-        p = PROFILES[self.profile]
-        return (
-            f"**Channel:** <#{self.channel_id}>\n"
-            f"**Profile:** {p['emoji']} {p['label']}\n"
-            f"**Auto-delete:** {'✅' if self.auto_delete else '❌'}\n"
-            f"**DM author:** {'✅' if self.dm_author else '❌'}"
-        )
+    def summary(self, gc) -> str:
+        profile = PROFILES[self.profile]
+        label = t(gc, f"setup.profile.{self.profile}.label")
+        return "\n".join((
+            t(gc, "setup.summary_channel", channel=self.channel_id),
+            t(gc, "setup.summary_profile", emoji=profile["emoji"], label=label),
+            t(gc, "setup.summary_auto_delete", value="✅" if self.auto_delete else "❌"),
+            t(gc, "setup.summary_dm", value="✅" if self.dm_author else "❌"),
+        ))
 
 
 _wizards: dict[int, SetupState] = {}
@@ -825,70 +827,67 @@ class SetupView(discord.ui.View):
         self.state = state
         self.guild = guild
 
+    @property
+    def gc(self):
+        return get_guild_config(self.state.guild_id)
+
     def _build_step(self, state: SetupState):
         self.clear_items()
+        gc = self.gc
         embed: discord.Embed | None = None
 
         if state.step == 0:
             embed = discord.Embed(
-                title="🚀 ScamGuard Setup",
-                description=(
-                    "Let's get your server protected in a few clicks.\n\n"
-                    "I'll guide you through:\n"
-                    "1. 📢 Pick an alert channel\n"
-                    "2. 🛡️ Choose a security profile\n"
-                    "3. ⚙️ Extra options\n"
-                    "4. ✅ Review & apply\n\n"
-                    "You can always tweak everything later with `/config` commands."
-                ),
+                title=t(gc, "setup.title"),
+                description=t(gc, "setup.intro"),
                 colour=discord.Colour.blue(),
             )
-            embed.set_footer(text="Step 1/4 — Click Next to start")
-            self.add_item(NavButton("▶️ Next", "next", self))
+            embed.set_footer(text=t(gc, "setup.footer_step1"))
+            self.add_item(NavButton(t(gc, "setup.next"), "next", self))
 
         elif state.step == 1:
             embed = discord.Embed(
-                title="📢 Alert channel",
-                description="Where should I send scam alerts and logs?",
+                title=t(gc, "setup.channel_title"),
+                description=t(gc, "setup.channel_desc"),
                 colour=discord.Colour.blue(),
             )
-            embed.set_footer(text="Step 1/4 — Pick a channel or keep current")
+            embed.set_footer(text=t(gc, "setup.footer_channel"))
             self.add_item(ChannelSelect(self.state, self.guild, self))
-            self.add_item(NavButton("◀️ Back", "prev", self))
-            self.add_item(NavButton("Next ▶️", "next", self))
-            self.add_item(NavButton("⏭️ Skip (current)", "next", self))
+            self.add_item(NavButton(t(gc, "setup.back"), "prev", self))
+            self.add_item(NavButton(t(gc, "setup.next"), "next", self))
+            self.add_item(NavButton(t(gc, "setup.skip"), "next", self))
 
         elif state.step == 2:
             embed = discord.Embed(
-                title="🛡️ Security profile",
-                description="How aggressive should the bot be?\n\n**Aggressive** — Delete + ban + log\n**Balanced** — Delete + timeout + warn + log\n**Gentle** — Warn + log only, no automated bans\n\nYou can customise actions later with `/config actions add`.",
+                title=t(gc, "setup.profile_title"),
+                description=t(gc, "setup.profile_desc"),
                 colour=discord.Colour.blue(),
             )
-            embed.set_footer(text="Step 2/4 — Pick a profile")
+            embed.set_footer(text=t(gc, "setup.footer_profile"))
             self.add_item(ProfileSelect(self.state, self))
-            self.add_item(NavButton("◀️ Back", "prev", self))
-            self.add_item(NavButton("Next ▶️", "next", self))
+            self.add_item(NavButton(t(gc, "setup.back"), "prev", self))
+            self.add_item(NavButton(t(gc, "setup.next"), "next", self))
 
         elif state.step == 3:
             embed = discord.Embed(
-                title="⚙️ Extra options",
-                description="Toggle additional behaviours:",
+                title=t(gc, "setup.extra_title"),
+                description=t(gc, "setup.extra_desc"),
                 colour=discord.Colour.blue(),
             )
-            embed.set_footer(text="Step 3/4 — Toggle options")
-            self.add_item(ToggleButton("auto_delete", "🗑️ Auto-delete", "Delete scam messages automatically", self.state, self))
-            self.add_item(ToggleButton("dm_author", "✉️ DM author", "Send a DM to the flagged user", self.state, self))
-            self.add_item(NavButton("◀️ Back", "prev", self))
-            self.add_item(NavButton("Next ▶️", "next", self))
+            embed.set_footer(text=t(gc, "setup.footer_extra"))
+            self.add_item(ToggleButton("auto_delete", t(gc, "setup.auto_delete"), t(gc, "setup.auto_delete_desc"), self.state, self))
+            self.add_item(ToggleButton("dm_author", t(gc, "setup.dm_author"), t(gc, "setup.dm_author_desc"), self.state, self))
+            self.add_item(NavButton(t(gc, "setup.back"), "prev", self))
+            self.add_item(NavButton(t(gc, "setup.next"), "next", self))
 
         elif state.step == 4:
             embed = discord.Embed(
-                title="✅ Review & apply",
-                description=f"{state.summary()}\n\nEverything look good?",
+                title=t(gc, "setup.review_title"),
+                description=t(gc, "setup.review_desc", summary=state.summary(gc)),
                 colour=discord.Colour.green(),
             )
-            embed.set_footer(text="Step 4/4 — Confirm to apply")
-            self.add_item(NavButton("◀️ Back", "prev", self))
+            embed.set_footer(text=t(gc, "setup.footer_review"))
+            self.add_item(NavButton(t(gc, "setup.back"), "prev", self))
             self.add_item(ConfirmButton(self.state, self.guild, self))
 
         return embed
@@ -910,7 +909,8 @@ class SetupView(discord.ui.View):
 
 class ChannelSelect(discord.ui.ChannelSelect):
     def __init__(self, state: SetupState, guild: discord.Guild, view: SetupView) -> None:
-        super().__init__(channel_types=[discord.ChannelType.text], placeholder="Pick a channel…")
+        gc = get_guild_config(state.guild_id)
+        super().__init__(channel_types=[discord.ChannelType.text], placeholder=t(gc, "setup.channel_placeholder"))
         self._state = state
         self._guild = guild
         self._view = view
@@ -924,16 +924,17 @@ class ProfileSelect(discord.ui.Select):
     def __init__(self, state: SetupState, view: SetupView) -> None:
         self._state = state
         self._view = view
+        gc = get_guild_config(state.guild_id)
         options = [
             discord.SelectOption(
-                label=f"{p['emoji']} {p['label']}",
-                description=p["desc"][:100],
+                label=f"{p['emoji']} {t(gc, f'setup.profile.{key}.label')}",
+                description=t(gc, f"setup.profile.{key}.desc")[:100],
                 value=key,
                 default=key == state.profile,
             )
             for key, p in PROFILES.items()
         ]
-        super().__init__(placeholder="Pick a profile…", options=options)
+        super().__init__(placeholder=t(gc, "setup.profile_placeholder"), options=options)
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self._state.profile = self.values[0]
@@ -976,17 +977,22 @@ class ConfirmButton(discord.ui.Button):
         self._state = state
         self._guild = guild
         self._view = view
-        super().__init__(label="✅ Apply configuration", style=discord.ButtonStyle.success)
+        gc = get_guild_config(state.guild_id)
+        super().__init__(label=t(gc, "setup.apply"), style=discord.ButtonStyle.success)
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        if not self._state.channel_id:
-            await interaction.response.send_message("Pick an alert channel first.", ephemeral=True)
-            return
         gc = get_guild_config(self._state.guild_id)
+        if not self._state.channel_id:
+            await interaction.response.send_message(t(gc, "setup.pick_channel"), ephemeral=True)
+            return
         self._state.apply(gc)
         _wizards.pop(self._state.guild_id, None)
-        embed = discord.Embed(title="✅ Setup complete!", description=self._state.summary(), colour=discord.Colour.green())
-        embed.set_footer(text="Use /config to fine-tune")
+        embed = discord.Embed(
+            title=t(gc, "setup.complete_title"),
+            description=self._state.summary(gc),
+            colour=discord.Colour.green(),
+        )
+        embed.set_footer(text=t(gc, "setup.complete_footer"))
         await interaction.response.edit_message(embed=embed, view=None)
 
 
@@ -998,11 +1004,12 @@ class ConfigSetup(commands.Cog, name="Setup"):
 
     @app_commands.command(name="setup", description="Interactive setup wizard — configure the bot in a few clicks")
     async def setup(self, interaction: discord.Interaction) -> None:
+        gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None
         if not interaction.guild:
-            await interaction.response.send_message("Use this in a server.", ephemeral=True)
+            await interaction.response.send_message(t(gc, "setup.use_server"), ephemeral=True)
             return
         if _wizards.get(interaction.guild_id):
-            await interaction.response.send_message("A setup is already in progress. Finish or wait for timeout.", ephemeral=True)
+            await interaction.response.send_message(t(gc, "setup.in_progress"), ephemeral=True)
             return
         state = SetupState(interaction.guild_id, interaction.user.id)
         _wizards[interaction.guild_id] = state
@@ -1012,37 +1019,17 @@ class ConfigSetup(commands.Cog, name="Setup"):
 
     @app_commands.command(name="guide", description="Quick overview: what the bot does and how to use it")
     async def guide(self, interaction: discord.Interaction) -> None:
+        gc = get_guild_config(interaction.guild_id)
         embed = discord.Embed(
-            title="🛡️ ScamGuard Guide",
+            title=t(gc, "core.guide.title"),
             colour=discord.Colour.blue(),
-            description=(
-                "ScamGuard scans messages for scams using **OCR** (image text recognition) "
-                "and **keyword matching**. When a scam is detected, it can automatically "
-                "delete, warn, kick, ban, timeout, or log — depending on your config."
-            ),
+            description=t(gc, "core.guide.desc"),
         )
-        embed.add_field(name="🚀 Quick start", value="Run `/setup` — 4 steps, no IDs needed.", inline=False)
-        embed.add_field(name="⚙️ Configuration", value=(
-            "`/config show` — View current config\n"
-            "`/config channel` — Set alert channel\n"
-            "`/config set <key> <value>` — Change any setting\n"
-            "`/config get <key>` — Read a setting\n"
-            "`/config actions add` — Add an action\n"
-            "`/config actions remove` — Remove an action\n"
-            "`/config keywords list` — View scam keywords\n"
-            "`/config reset` — Reset guild config"
-        ), inline=False)
-        embed.add_field(name="🔍 Detection", value=(
-            "**Scam** (score ≥ 50): High-confidence scam\n"
-            "**Suspicious** (score 30-49): Possible scam\n"
-            "**Banned image** (phash match): Known scam image"
-        ), inline=False)
-        embed.add_field(name="📌 Permissions needed", value=(
-            "Manage Server users can run `/config` mutations.\n"
-            "Bot needs: View Channels, Read History, Send Messages, "
-            "Manage Messages, Add Reactions, Kick/Ban/Timeout Members, Manage Roles."
-        ), inline=False)
-        embed.set_footer(text="ScamGuard • Questions? /guide")
+        embed.add_field(name=t(gc, "core.guide.quick_start"), value=t(gc, "core.guide.quick_start_value"), inline=False)
+        embed.add_field(name=t(gc, "core.guide.config"), value=t(gc, "core.guide.config_value"), inline=False)
+        embed.add_field(name=t(gc, "core.guide.detection"), value=t(gc, "core.guide.detection_value"), inline=False)
+        embed.add_field(name=t(gc, "core.guide.perms"), value=t(gc, "core.guide.perms_value"), inline=False)
+        embed.set_footer(text=t(gc, "core.guide.footer"))
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
