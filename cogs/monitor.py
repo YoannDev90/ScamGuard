@@ -15,6 +15,7 @@ from core.i18n import t
 from core.stats import get_stats
 from cogs._detection import Detector
 from cogs._actions import execute_actions, _build_alert_embed
+from cogs._feedback import FeedbackView
 
 log = logging.getLogger("cogs.monitor")
 
@@ -96,13 +97,13 @@ class Monitor(commands.Cog, name="Monitor"):
             target = next((c for c in guild.text_channels if c.name in names), None)
         return target
 
-    async def _send_alert(self, message: discord.Message, result: dict, gc) -> None:
+    async def _send_alert(self, message: discord.Message, result: dict, gc, actions_taken: list[str] | None = None) -> None:
         target = self._alert_target(message.guild, gc)
         if not target:
             return
 
         trigger = "banned_image" if result.get("image_flag") else ("scam" if result.get("is_scam") else "suspicious")
-        embed = _build_alert_embed(message, result, gc, trigger=trigger)
+        embed = _build_alert_embed(message, result, gc, trigger=trigger, actions_taken=actions_taken)
 
         ping = ""
         ping_role = gc.get("ping_role_id")
@@ -112,7 +113,7 @@ class Monitor(commands.Cog, name="Monitor"):
                 ping = role.mention
 
         try:
-            await target.send(content=ping or None, embed=embed)
+            await target.send(content=ping or None, embed=embed, view=FeedbackView())
         except discord.Forbidden:
             log.warning("Cannot send alert to #%s", target.name)
 
@@ -275,8 +276,9 @@ class Monitor(commands.Cog, name="Monitor"):
 
         # Execute actions once per message (always, cooldown or not); edits must not
         # re-run bans/kicks on a message that was already handled.
+        executed_actions: list[str] = []
         if actions and message.id not in self._actioned:
-            await execute_actions(trigger, message, result)
+            executed_actions = await execute_actions(trigger, message, result) or []
             self._actioned[message.id] = None
             while len(self._actioned) > _ACTIONED_MAX:
                 self._actioned.popitem(last=False)
@@ -304,7 +306,7 @@ class Monitor(commands.Cog, name="Monitor"):
         if not on_cooldown:
             if gc.get("dm_author_on_alert", False) and "warn" not in action_types:
                 await self._dm_author(message, gc)
-            await self._send_alert(message, result, gc)
+            await self._send_alert(message, result, gc, actions_taken=executed_actions)
         else:
             log.debug("Alert skip (cooldown) user=%d msg=%d", uid, message.id)
 
@@ -370,11 +372,12 @@ class Monitor(commands.Cog, name="Monitor"):
         result["factors"].append(f"Report +{bonus}")
         if result["score"] >= gc.get("score_alert", 50):
             result["is_scam"] = True
+            executed: list[str] = []
             if can_moderate:
-                await execute_actions("scam", message, result)
+                executed = await execute_actions("scam", message, result) or []
             else:
                 log.info("Report by non-moderator: actions skipped msg=%d", message.id)
-            await self._send_alert(message, result, gc)
+            await self._send_alert(message, result, gc, actions_taken=executed)
         else:
             log.info("Report: msg=%d score=%d (under threshold)", message.id, result["score"])
         return result
@@ -416,4 +419,5 @@ async def report_context(interaction: discord.Interaction, message: discord.Mess
 
 async def setup(bot: commands.Bot) -> None:
     bot.tree.add_command(report_context, override=True)
+    bot.add_view(FeedbackView())
     await bot.add_cog(Monitor(bot))

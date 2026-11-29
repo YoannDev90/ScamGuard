@@ -44,6 +44,8 @@ class StatsManager:
             "suspicious_detected": 0,
             "banned_images": 0,
             "actions_taken": 0,
+            "feedback_confirmed": 0,
+            "feedback_false_positive": 0,
         }
 
     def _save(self) -> None:
@@ -78,6 +80,14 @@ class StatsManager:
         self.data["actions_taken"] += 1
         self._mark_dirty()
 
+    def increment_feedback_confirmed(self) -> None:
+        self.data["feedback_confirmed"] = self.data.get("feedback_confirmed", 0) + 1
+        self._mark_dirty()
+
+    def increment_feedback_false_positive(self) -> None:
+        self.data["feedback_false_positive"] = self.data.get("feedback_false_positive", 0) + 1
+        self._mark_dirty()
+
     def get(self, key: str, default=None):
         return self.data.get(key, default)
 
@@ -90,6 +100,8 @@ class StatsManager:
             "suspicious_detected": 0,
             "banned_images": 0,
             "actions_taken": 0,
+            "feedback_confirmed": 0,
+            "feedback_false_positive": 0,
         }
         self._save()
         self._last_flush = time.time()
@@ -108,6 +120,8 @@ class StatsManager:
             ("Suspicious flagged", self.data["suspicious_detected"]),
             ("Banned images", self.data["banned_images"]),
             ("Actions taken", self.data["actions_taken"]),
+            ("Alerts confirmed", self.data.get("feedback_confirmed", 0)),
+            ("False positives", self.data.get("feedback_false_positive", 0)),
         )
         return "\n".join(f"- **{k}:** {v}" for k, v in fields)
 

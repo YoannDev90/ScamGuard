@@ -42,7 +42,8 @@ def _build_alert_embed(message: discord.Message, result: dict, gc=None, *, trigg
     if factors:
         embed.add_field(name=t(gc, "alert.reports"), value="\n".join(f"- {f}" for f in factors), inline=False)
 
-    embed.set_footer(text=f"ID: {message.id}")
+    action_codes = ",".join(actions_taken or [])
+    embed.set_footer(text=f"ID: {message.id} | user:{message.author.id} | actions:{action_codes}")
     return embed
 
 
@@ -67,15 +68,15 @@ def _has_perm(guild: discord.Guild, atype: str) -> bool:
     return me.guild_permissions >= need
 
 
-async def execute_actions(trigger: str, message: discord.Message, result: dict) -> None:
+async def execute_actions(trigger: str, message: discord.Message, result: dict) -> list[str]:
     """Execute all configured actions for a trigger level (guild-specific)."""
     if not message.guild:
-        return
+        return []
     gc = get_guild_config(message.guild.id)
     actions = gc.get_actions(trigger)
     if not actions:
         log.debug("No actions for trigger='%s' guild=%d", trigger, message.guild.id)
-        return
+        return []
 
     member = message.author
     guild = message.guild
@@ -85,6 +86,7 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
     log.info("Executing actions %s for trigger='%s' guild=%d author=%d score=%d", action_types, trigger, guild.id, member.id, result.get("score", 0))
 
     embed = _build_alert_embed(message, result, gc, trigger=trigger, actions_taken=action_types)
+    executed: list[str] = []
 
     for action in actions:
         atype = action.get("type")
@@ -177,6 +179,8 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
                 else:
                     log.debug("Action: log channel %s not found guild=%d", ch_id, guild.id)
 
+            executed.append(atype)
+
         except discord.Forbidden:
             owner_id = guild.owner_id
             reason = t(gc, "alert.reason.owner") if member.id == owner_id else t(gc, "alert.reason.perms")
@@ -186,3 +190,5 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
             log.warning("Action %s: HTTP error %d: %s guild=%d", atype, member.id, exc, guild.id)
         except Exception as exc:
             log.error("Action %s failed %d: %s guild=%d", atype, member.id, exc, guild.id)
+
+    return executed
