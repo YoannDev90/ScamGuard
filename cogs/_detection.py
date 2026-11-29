@@ -34,6 +34,11 @@ _seen_users: set[int] = set()
 # URL extraction regex
 _URL_RE = re.compile(r"https?://[^\s<>\"')]+", re.I)
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+_INVITE_RE = re.compile(r"https?://(?:www\.)?(?:discord\.gg|discord(?:app)?\.com/invite)/([A-Za-z0-9-]+)", re.I)
+# Invite cache: code -> (info or None, timestamp)
+_invite_cache: dict[str, tuple[dict | None, float]] = {}
+_INVITE_CACHE_TTL = 3600
+_INVITE_CACHE_MAX = 500
 # Obfuscation handling: invisible separators, lookalike scripts, spaced letters
 _INVISIBLE_RE = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 _CONFUSABLES = str.maketrans({
@@ -375,6 +380,53 @@ class Detector:
 
     # ── URL reputation ────────────────────────────────────────────────
 
+    async def _fetch_invite(self, code: str) -> dict | None:
+        now = time.time()
+        cached = _invite_cache.get(code)
+        if cached is not None and now - cached[1] < _INVITE_CACHE_TTL:
+            return cached[0]
+        info = None
+        try:
+            invite = await self.bot.fetch_invite(code, with_counts=True)
+            guild = invite.guild
+            age_days = None
+            if guild is not None and guild.created_at is not None:
+                age = dt.datetime.now(dt.timezone.utc) - guild.created_at
+                age_days = max(0, int(age.total_seconds() // 86400))
+            info = {"age_days": age_days, "members": invite.approximate_member_count}
+        except discord.NotFound:
+            pass
+        except discord.HTTPException as exc:
+            log.debug("Invite fetch failed for %s: %s", code, exc)
+            return None
+        _invite_cache[code] = (info, now)
+        while len(_invite_cache) > _INVITE_CACHE_MAX:
+            _invite_cache.pop(next(iter(_invite_cache)))
+        return info
+
+    async def _check_invite(self, code: str, factors: list[tuple[str, int]], gc: GuildConfig) -> None:
+        if not gc.get("invite_check_enabled", True):
+            return
+        info = await self._fetch_invite(code)
+        if not info:
+            return
+        max_score = int(gc.get("invite_max_score", 30))
+        added = 0
+        age_days = info.get("age_days")
+        if age_days is not None and age_days < int(gc.get("invite_new_server_days", 30)):
+            score = min(int(gc.get("invite_new_server_score", 20)), max_score - added)
+            if score > 0:
+                factors.append((f"invite_new_server_{age_days}d", score))
+                added += score
+                log.debug("Invite %s: guild age %dd (+%d)", code, age_days, score)
+        members = info.get("members")
+        if members is not None and members < int(gc.get("invite_small_server_members", 50)):
+            score = min(int(gc.get("invite_small_server_score", 10)), max_score - added)
+            if score > 0:
+                factors.append((f"invite_small_server_{members}", score))
+                added += score
+                log.debug("Invite %s: %d members (+%d)", code, members, score)
+
     async def _check_urls(self, message: discord.Message, gc: GuildConfig) -> list[tuple[str, int]]:
         """Check URLs for suspicious patterns, resolve shorteners, check domain age."""
         factors: list[tuple[str, int]] = []
@@ -394,6 +446,13 @@ class Detector:
         seen_domains: set[str] = set()
 
         for url in urls[:5]:
+            invite = _INVITE_RE.match(url)
+            if invite:
+                try:
+                    await self._check_invite(invite.group(1), factors, gc)
+                except Exception:
+                    log.debug("Invite check failed for %s", url, exc_info=True)
+                continue
             try:
                 parsed = urlparse(url)
                 domain = parsed.netloc.lower()
