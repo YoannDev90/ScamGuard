@@ -285,6 +285,15 @@ class GuildConfig:
         self.data["_version"] = self.data.get("_version", 0) + 1
         self._save()
 
+    def _seed_keywords(self) -> None:
+        """Copy the global keyword list into guild data before the first edit.
+
+        Without this, appending a single keyword made the guild list non-empty
+        and hid every global keyword from get_keywords().
+        """
+        if not self.data.get("keywords"):
+            self.data["keywords"] = [dict(k) for k in config.keywords]
+
     def get_keywords(self) -> list[dict]:
         if self.data.get("keywords"):
             return self.data["keywords"]
@@ -302,9 +311,9 @@ class GuildConfig:
         return compiled
 
     def add_keyword(self, word: str, weight: int, desc: str = "") -> bool:
-        for k in self.data.get("keywords", []):
-            if k["word"] == word:
-                return False
+        if any(k["word"] == word for k in self.get_keywords()):
+            return False
+        self._seed_keywords()
         VersionManager(self).snapshot()
         self.data.setdefault("keywords", []).append(
             {"word": word, "weight": weight, "enabled": True, "desc": desc or word}
@@ -315,7 +324,10 @@ class GuildConfig:
         return True
 
     def remove_keyword(self, word: str) -> bool:
-        for i, k in enumerate(self.data.get("keywords", [])):
+        if not any(k["word"] == word for k in self.get_keywords()):
+            return False
+        self._seed_keywords()
+        for i, k in enumerate(self.data["keywords"]):
             if k["word"] == word:
                 VersionManager(self).snapshot()
                 self.data["keywords"].pop(i)
@@ -326,7 +338,10 @@ class GuildConfig:
         return False
 
     def toggle_keyword(self, word: str) -> bool | None:
-        for k in self.data.get("keywords", []):
+        if not any(k["word"] == word for k in self.get_keywords()):
+            return None
+        self._seed_keywords()
+        for k in self.data["keywords"]:
             if k["word"] == word:
                 VersionManager(self).snapshot()
                 k["enabled"] = not k.get("enabled", True)
@@ -334,16 +349,6 @@ class GuildConfig:
                 self._invalidate_cache()
                 self._save()
                 return k["enabled"]
-        for k in config.keywords:
-            if k["word"] == word:
-                VersionManager(self).snapshot()
-                entry = dict(k)
-                entry["enabled"] = not entry.get("enabled", True)
-                self.data.setdefault("keywords", []).append(entry)
-                self.data["_version"] += 1
-                self._invalidate_cache()
-                self._save()
-                return entry["enabled"]
         return None
 
     def get_ignored(self, key: str) -> list:
