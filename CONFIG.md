@@ -83,6 +83,25 @@ You can modify `config/settings.json` directly or use `/config set <key> <value>
 | `enable_report` | `true` | Enable report system |
 | `report_score_bonus` | `25` | Score added when a message is reported |
 
+### Moderation
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `honeypot_channel_ids` | `[]` | Bait channels where any message is a scam (set via `/config honeypot`) |
+| `honeypot_score` | `100` | Score forced for honeypot messages |
+| `raid_mode_enabled` | `false` | Enable automatic raid detection |
+| `raid_join_threshold` | `10` | Joins inside the window before raid mode triggers |
+| `raid_join_window` | `60` | Sliding window in seconds |
+| `raid_slowmode_seconds` | `30` | Slowmode applied to text channels |
+| `raid_verification_level` | `high` | Verification level raised during a raid |
+| `raid_cooldown_seconds` | `600` | Minimum time between raid responses |
+| `quarantine_role_id` | `null` | Role used by the quarantine action (set via `/config quarantine`) |
+| `attachment_scan_enabled` | `true` | Score suspicious non-image attachments |
+| `suspicious_extensions` | `[".exe", ...]` | Extensions treated as suspicious |
+| `archive_extensions` | `[".zip", ...]` | Archive extensions given a smaller score |
+| `qr_enabled` | `true` | Decode QR codes and check their payloads |
+| `qr_score` | `5` | Score added when a QR code is found |
+
 ### User Signals
 
 | Key | Default | Description |
@@ -217,6 +236,11 @@ Prompts are in English. litellm handles routing based on the model prefix (`open
 | `/scan [channel] [limit]` | Retroactive scan | manage_guild |
 | `/stats` | Detection statistics | anyone |
 | `/stats-reset` | Reset stats | manage_guild |
+| `/case view <id>` | Show a case | manage_messages |
+| `/case list [status]` | List recent cases | manage_messages |
+| `/case note <id> <text>` | Add a moderator note | manage_messages |
+| `/case close <id>` | Close a case | manage_messages |
+| `/case appeal <id> <text>` | Appeal your own case (works by DM) | case owner |
 
 ### Config Management
 
@@ -228,6 +252,9 @@ Prompts are in English. litellm handles routing based on the model prefix (`open
 | `/config reload` | Reload from files | manage_guild |
 | `/config reset` | Reset guild config | manage_guild |
 | `/config channel [channel]` | Set alert channel | manage_guild |
+| `/config honeypot [channel]` | Set or clear the honeypot channel | manage_guild |
+| `/config raid [enabled]` | Enable or disable automatic raid mode | manage_guild |
+| `/config quarantine [role]` | Set or clear the quarantine role | manage_guild |
 | `/config banned-add` | Add banned image (phash) | manage_guild |
 | `/config ignore` | Add/remove ignore user/role/channel | manage_guild |
 | `/config ignore-list` | List ignored entities | anyone |
@@ -302,6 +329,8 @@ When a message is flagged, the bot executes all actions configured for the trigg
 
 Actions are executed on **every** flagged message. The `cooldown_seconds` only suppresses the **alert embed**, not the actions.
 
+Available action types: `delete`, `warn`, `kick`, `ban`, `tempban`, `softban`, `timeout`, `quarantine`, `notify_channel`, `notify_role`, `notify_user`, `add_role`, `remove_role`, `log`. `tempban` takes a `duration` in minutes and is automatically undone by a background sweep. `quarantine` moves the member to `quarantine_role_id` and removes their other roles.
+
 If `delete` is in the action list and the bot has `manage_messages` permission, it also **batch-cleans** recent messages from the same user across all channels.
 
 ---
@@ -338,6 +367,9 @@ Before keyword matching, text is normalized: NFKC, invisible control characters 
 |----------|----------|-------------|
 | `DISCORD_TOKEN` | Yes | Bot token from dev portal |
 | `DEV_GUILD_ID` | No | Guild ID for instant command sync |
+| `DASHBOARD_TOKEN` | No | Enables the web dashboard; login and Bearer token |
+| `DASHBOARD_HOST` | No | Dashboard bind address (default `127.0.0.1`) |
+| `DASHBOARD_PORT` | No | Dashboard port (default `8080`) |
 | `OPENAI_API_KEY` | For AI | OpenAI API key |
 | `ANTHROPIC_API_KEY` | For AI | Anthropic API key |
 | Any key from `providers.json` | For AI | Custom provider key |
