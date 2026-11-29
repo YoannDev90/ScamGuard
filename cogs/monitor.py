@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 import time
 from collections import OrderedDict
@@ -16,6 +17,7 @@ from core.i18n import t
 from core.quarantine import restore_quarantine
 from core.stats import get_stats
 from cogs._detection import Detector, record_deleted_message, record_member_join, urls_in_text
+from cogs._runtime_signals import record_status_risk, record_typing, status_scan_allowed
 from cogs._actions import execute_actions, _build_alert_embed
 from cogs._feedback import FeedbackView
 
@@ -45,6 +47,7 @@ class Monitor(commands.Cog, name="Monitor"):
         self._actioned: OrderedDict[int, None] = OrderedDict()
         self._joins: dict[int, list[float]] = {}
         self._last_raid: dict[int, float] = {}
+        self._invite_uses: dict[int, dict[str, int]] = {}
 
     async def cog_load(self) -> None:
         self._temp_sweep.start()
@@ -169,14 +172,55 @@ class Monitor(commands.Cog, name="Monitor"):
         except discord.HTTPException:
             log.debug("DM blocked for %d guild=%d", message.author.id, message.guild.id)
 
+    # ── Invite graph ─────────────────────────────────────────────────
+
+    @commands.Cog.listener()
+    async def on_ready(self) -> None:
+        for guild in self.bot.guilds:
+            gc = get_guild_config(guild.id)
+            if gc.get("invite_graph_enabled", False):
+                self._invite_uses[guild.id] = await self._fetch_invite_uses(guild)
+
+    async def _fetch_invite_uses(self, guild: discord.Guild) -> dict[str, int]:
+        me = guild.me
+        if me is None or not me.guild_permissions.manage_guild:
+            return {}
+        try:
+            invites = await guild.invites()
+        except (discord.Forbidden, discord.HTTPException):
+            return {}
+        return {invite.code: invite.uses or 0 for invite in invites}
+
+    async def _resolve_inviter(self, guild: discord.Guild) -> int | None:
+        before = self._invite_uses.get(guild.id)
+        after = await self._fetch_invite_uses(guild)
+        self._invite_uses[guild.id] = after
+        if before is None:
+            return None
+        for code, uses in after.items():
+            if uses > before.get(code, 0):
+                try:
+                    invites = await guild.invites()
+                except (discord.Forbidden, discord.HTTPException):
+                    return None
+                invite = next((item for item in invites if item.code == code), None)
+                return invite.inviter.id if invite and invite.inviter else None
+        return None
+
     # ── Raid mode ────────────────────────────────────────────────────
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:
         if member.bot:
             return
-        record_member_join(member.guild.id)
         gc = get_guild_config(member.guild.id)
+        inviter_id = await self._resolve_inviter(member.guild) if gc.get("invite_graph_enabled", False) else None
+        record_member_join(
+            member.guild.id,
+            member.id,
+            created_at=member.created_at.timestamp(),
+            inviter_id=inviter_id,
+        )
         if not gc.get("raid_mode_enabled", False):
             return
         now = time.time()
@@ -260,8 +304,49 @@ class Monitor(commands.Cog, name="Monitor"):
             return
         record_deleted_message(message)
 
+    @commands.Cog.listener()
+    async def on_typing(self, channel: discord.abc.Messageable, user: discord.User, when: dt.datetime) -> None:
+        guild = getattr(channel, "guild", None)
+        if user.bot or guild is None:
+            return
+        gc = get_guild_config(guild.id)
+        if not gc.get("signal_typing_enabled", False):
+            return
+        record_typing(guild.id, channel.id, user.id, when.timestamp())
+
+    @commands.Cog.listener()
+    async def on_presence_update(self, before: discord.Member, after: discord.Member) -> None:
+        if after.bot or after.guild is None:
+            return
+        gc = get_guild_config(after.guild.id)
+        if not gc.get("signal_presence_enabled", False):
+            return
+        before_status = self._custom_status(before)
+        after_status = self._custom_status(after)
+        if before_status == after_status:
+            return
+        if not after_status:
+            record_status_risk(after.guild.id, after.id, [])
+            return
+        if not status_scan_allowed(after.guild.id, after.id, gc):
+            return
+        record_status_risk(
+            after.guild.id,
+            after.id,
+            self.detector.scan_status(after_status, gc),
+        )
+
+    @staticmethod
+    def _custom_status(member: discord.Member) -> str:
+        for activity in getattr(member, "activities", []):
+            if isinstance(activity, discord.CustomActivity):
+                return activity.name or ""
+        return ""
+
     async def _on_message_inner(self, message: discord.Message, *, event: str = "create") -> None:
-        if message.author.bot or not message.guild:
+        if message.author.bot and not getattr(message, "webhook_id", None):
+            return
+        if not message.guild:
             return
 
         gc = get_guild_config(message.guild.id)
@@ -271,7 +356,7 @@ class Monitor(commands.Cog, name="Monitor"):
             return
         if cid in gc.get_ignored("channel_ids"):
             return
-        ignored_roles = [r.id for r in message.author.roles if r.id in gc.get_ignored("role_ids")]
+        ignored_roles = [r.id for r in getattr(message.author, "roles", []) if r.id in gc.get_ignored("role_ids")]
         if ignored_roles:
             return
 

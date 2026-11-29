@@ -94,6 +94,8 @@ log = logging.getLogger("bot")
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
+if os.getenv("ENABLE_PRESENCE_INTENT", "0") == "1":
+    intents.presences = True
 
 bot = commands.Bot(
     command_prefix=commands.when_mentioned_or("!"),
