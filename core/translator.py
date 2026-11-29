@@ -54,6 +54,8 @@ _FRENCH_DESCRIPTIONS = {
     "List recent cases": "Lister les dossiers récents",
     "Add a moderator note to a case": "Ajouter une note de modérateur à un dossier",
     "Close a case": "Fermer un dossier",
+    "Lift quarantine and restore roles": "Lever la quarantaine et restaurer les rôles",
+    "Reopen a closed case": "Rouvrir un dossier clôturé",
     "Appeal a case you own": "Faire appel d'un dossier vous appartenant",
 }
 

@@ -399,7 +399,7 @@ class Config(commands.Cog, name="Config"):
         channel="Channel (notify_channel, log)",
         role="Role (notify_role, add_role, remove_role)",
         user="User (notify_user)",
-        duration="Minutes (timeout)",
+        duration="Minutes (timeout, tempban, quarantine)",
         message="Custom text (warn)",
     )
     async def config_actions_add(

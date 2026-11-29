@@ -12,6 +12,7 @@ from discord.ext import commands
 from core.cases import add_note, get_case, list_cases, set_status
 from core.config import get_guild_config
 from core.i18n import t
+from core.quarantine import restore_quarantine
 
 log = logging.getLogger("cogs.cases")
 
@@ -19,6 +20,7 @@ STATUS_CHOICES = [
     app_commands.Choice(name="Open", value="open"),
     app_commands.Choice(name="Confirmed", value="confirmed"),
     app_commands.Choice(name="False positive", value="false_positive"),
+    app_commands.Choice(name="Released", value="released"),
     app_commands.Choice(name="Closed", value="closed"),
 ]
 
@@ -26,6 +28,7 @@ _STATUS_COLOURS = {
     "open": 0x3498DB,
     "confirmed": 0x2ECC71,
     "false_positive": 0xE67E22,
+    "released": 0x1ABC9C,
     "closed": 0x95A5A6,
 }
 
@@ -54,7 +57,7 @@ def _case_embed(record: dict, gc) -> discord.Embed:
         embed.add_field(name=t(gc, "case.notes"), value=record["notes"][:1024], inline=False)
     if record.get("expires_at"):
         embed.add_field(name=t(gc, "case.expires"), value=f"<t:{int(record['expires_at'])}:R>", inline=True)
-    embed.set_footer(text=f"ScamGuard case #{record['id']}")
+    embed.set_footer(text=t(gc, "case.footer", case_id=record["id"]))
     return embed
 
 
@@ -130,6 +133,60 @@ class Cases(commands.Cog, name="Cases"):
         set_status(case_id, "closed")
         await interaction.followup.send(t(gc, "case.closed", case_id=case_id), ephemeral=True)
 
+    @case.command(name="release", description=app_commands.locale_str("Lift quarantine and restore roles"))
+    @app_commands.guild_only()
+    @app_commands.describe(case_id="Case number", reason="Optional audit reason")
+    async def case_release(
+        self,
+        interaction: discord.Interaction,
+        case_id: int,
+        reason: Optional[str] = None,
+    ) -> None:
+        gc = get_guild_config(interaction.guild_id)
+        if not _can_moderate(interaction):
+            await interaction.response.send_message(t(gc, "case.no_perm"), ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        record = get_case(case_id)
+        if not record or record["guild_id"] != interaction.guild_id:
+            await interaction.followup.send(t(gc, "case.not_found"), ephemeral=True)
+            return
+        guild = interaction.guild
+        if guild is None:
+            return
+        member = guild.get_member(record["user_id"])
+        if member is None:
+            try:
+                member = await guild.fetch_member(record["user_id"])
+            except discord.HTTPException:
+                member = None
+        if member is None:
+            await interaction.followup.send(t(gc, "case.release_no_member"), ephemeral=True)
+            return
+        audit_reason = f"ScamGuard release by {interaction.user} ({reason or 'manual'})"
+        restored = await restore_quarantine(guild, member, reason=audit_reason, gc=gc)
+        if not restored:
+            await interaction.followup.send(t(gc, "case.release_nothing"), ephemeral=True)
+            return
+        set_status(case_id, "released")
+        await interaction.followup.send(t(gc, "case.released", case_id=case_id), ephemeral=True)
+
+    @case.command(name="reopen", description=app_commands.locale_str("Reopen a closed case"))
+    @app_commands.guild_only()
+    @app_commands.describe(case_id="Case number")
+    async def case_reopen(self, interaction: discord.Interaction, case_id: int) -> None:
+        gc = get_guild_config(interaction.guild_id)
+        if not _can_moderate(interaction):
+            await interaction.response.send_message(t(gc, "case.no_perm"), ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        record = get_case(case_id)
+        if not record or record["guild_id"] != interaction.guild_id:
+            await interaction.followup.send(t(gc, "case.not_found"), ephemeral=True)
+            return
+        set_status(case_id, "open")
+        await interaction.followup.send(t(gc, "case.reopened", case_id=case_id), ephemeral=True)
+
     @case.command(name="appeal", description=app_commands.locale_str("Appeal a case you own"))
     @app_commands.describe(case_id="Case number", message="Why should this case be reviewed?")
     async def case_appeal(self, interaction: discord.Interaction, case_id: int, message: str) -> None:
@@ -149,7 +206,13 @@ class Cases(commands.Cog, name="Cases"):
         channel = guild.get_channel(channel_id) if guild and channel_id else None
         if channel is not None:
             try:
-                await channel.send(f"📨 Appeal on case #{case_id} by {interaction.user.mention}: {message[:500]}")
+                await channel.send(
+                    t(gc, "case.appeal_notice", case_id=case_id, user=interaction.user.mention, message=message[:500])
+                )
             except discord.HTTPException:
                 log.debug("Cannot post appeal for case #%d", case_id)
         await interaction.followup.send(t(gc, "case.appeal_added", case_id=case_id), ephemeral=True)
+
+
+async def setup(bot: commands.Bot) -> None:
+    await bot.add_cog(Cases(bot))

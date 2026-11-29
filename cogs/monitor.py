@@ -13,6 +13,7 @@ from discord.ext import commands, tasks
 from core.cases import create_case, delete_temp_action, due_temp_actions
 from core.config import get_guild_config
 from core.i18n import t
+from core.quarantine import restore_quarantine
 from core.stats import get_stats
 from cogs._detection import Detector
 from cogs._actions import execute_actions, _build_alert_embed
@@ -65,6 +66,16 @@ class Monitor(commands.Cog, name="Monitor"):
                     log.info("Tempban expired user=%d guild=%d", row["user_id"], guild.id)
                 except discord.HTTPException:
                     pass
+            elif row["action"] == "quarantine":
+                member = guild.get_member(row["user_id"])
+                if member is None:
+                    try:
+                        member = await guild.fetch_member(row["user_id"])
+                    except discord.HTTPException:
+                        member = None
+                if member is not None:
+                    await restore_quarantine(guild, member, reason="ScamGuard temporary quarantine expired")
+                    log.info("Temporary quarantine expired user=%d guild=%d", row["user_id"], guild.id)
             delete_temp_action(row["id"])
 
     @_temp_sweep.before_loop

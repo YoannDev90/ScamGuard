@@ -6,9 +6,10 @@ import logging
 import re
 
 import discord
-from core.cases import delete_quarantine_snapshot, get_quarantine_snapshot, set_status
+from core.cases import set_status
 from core.config import get_guild_config
 from core.i18n import t
+from core.quarantine import restore_quarantine
 from core.stats import get_stats
 
 log = logging.getLogger("cogs.feedback")
@@ -103,30 +104,4 @@ class FeedbackView(discord.ui.View):
             except discord.HTTPException:
                 pass
         if "quarantine" in actions and member is not None:
-            snapshot = get_quarantine_snapshot(guild.id, user_id)
-            if snapshot:
-                quarantine_role = guild.get_role(snapshot["quarantine_role_id"]) if snapshot["quarantine_role_id"] else None
-                target_ids = set(snapshot["role_ids"]) | {r.id for r in member.roles if r != guild.default_role}
-                if quarantine_role is not None:
-                    target_ids.discard(quarantine_role.id)
-                me = guild.me
-                roles = [
-                    role for role_id in target_ids
-                    if (role := guild.get_role(role_id)) is not None
-                    and not role.is_default()
-                    and not role.managed
-                    and (me is None or me.top_role > role)
-                ]
-                try:
-                    await member.edit(roles=roles, reason="ScamGuard false positive")
-                except discord.HTTPException:
-                    pass
-                delete_quarantine_snapshot(guild.id, user_id)
-            else:
-                role_id = gc.get("quarantine_role_id")
-                role = guild.get_role(role_id) if role_id else None
-                if role is not None:
-                    try:
-                        await member.remove_roles(role, reason="ScamGuard false positive")
-                    except discord.HTTPException:
-                        pass
+            await restore_quarantine(guild, member, reason="ScamGuard false positive", gc=gc)

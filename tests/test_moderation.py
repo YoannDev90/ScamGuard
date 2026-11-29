@@ -199,6 +199,56 @@ async def test_quarantine_action_saves_snapshot(monkeypatch) -> None:
     assert [role.id for role in member.edited_roles] == [99]
 
 
+async def test_temporary_quarantine_schedules_restore(monkeypatch) -> None:
+    roles = {1: RoleStub(1), 11: RoleStub(11), 99: RoleStub(99)}
+    member = MemberStub(roles=[roles[1], roles[11]])
+    message = MessageStub(member)
+
+    class TimedConfig(GuildConfigStub):
+        def get_actions(self, _trigger):
+            return [{"type": "quarantine", "duration": 5}]
+
+    scheduled: list[tuple] = []
+    monkeypatch.setattr(actions, "get_guild_config", lambda _gid: TimedConfig())
+    monkeypatch.setattr(actions, "_has_perm", lambda _guild, _atype: True)
+    monkeypatch.setattr(actions, "add_temp_action", lambda *args: scheduled.append(args))
+
+    executed = await actions.execute_actions("scam", message, {"score": 80, "factors": []})
+
+    assert executed == ["quarantine"]
+    assert scheduled[0][:3] == (message.guild.id, member.id, "quarantine")
+
+
+async def test_quarantine_sweep_restores_member(monkeypatch) -> None:
+    deleted: list[int] = []
+    restored: list[tuple] = []
+
+    class Guild:
+        id = 10
+
+        def get_member(self, _user_id):
+            return "member"
+
+    async def fake_restore(guild, member, *, reason):
+        restored.append((guild.id, member, reason))
+        return True
+
+    monkeypatch.setattr(
+        monitor_module,
+        "due_temp_actions",
+        lambda _now: [{"id": 8, "guild_id": 10, "user_id": 20, "action": "quarantine"}],
+    )
+    monkeypatch.setattr(monitor_module, "restore_quarantine", fake_restore)
+    monkeypatch.setattr(monitor_module, "delete_temp_action", deleted.append)
+
+    monitor = Monitor.__new__(Monitor)
+    monitor.bot = type("Bot", (), {"get_guild": lambda _self, _gid: Guild()})()
+
+    await Monitor._temp_sweep.coro(monitor)
+    assert restored[0][:2] == (10, "member")
+    assert deleted == [8]
+
+
 async def test_quarantine_action_discards_snapshot_when_edit_fails(monkeypatch) -> None:
     roles = {1: RoleStub(1), 11: RoleStub(11), 99: RoleStub(99)}
     member = MemberStub(roles=[roles[1], roles[11]], fail_edit=True)
