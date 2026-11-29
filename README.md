@@ -46,8 +46,38 @@ Complete configuration reference → **[CONFIG.md](CONFIG.md)**
 | `/test-detect <id>` | Test detection on a message |
 | `/scan` | Scan recent messages |
 | `/stats` | Detection statistics |
+| `/case view <id>` | Show a case and its notes |
+| `/case list` | List recent cases |
+| `/case note <id> <text>` | Add a moderator note |
+| `/case close <id>` | Close a case |
+| `/case appeal <id> <text>` | Appeal your own case (also works by DM) |
 | `/setup` | Interactive configuration wizard |
 | `/guide` | Overview and help |
+
+## Web dashboard
+
+The optional dashboard shows per-guild stats, recent cases, case notes, logs and
+the most useful settings. It is disabled unless `DASHBOARD_TOKEN` is set.
+
+```bash
+# .env
+DASHBOARD_TOKEN="a-long-random-secret"
+DASHBOARD_HOST=127.0.0.1   # keep localhost unless behind a TLS reverse proxy
+DASHBOARD_PORT=8080
+```
+
+Open `http://127.0.0.1:8080`, sign in with the token, and use the guild selector
+when the bot is in several servers. Sessions are HttpOnly, SameSite=Strict and
+expire after 8 hours. Settings forms are CSRF-protected. The JSON API accepts
+`Authorization: Bearer $DASHBOARD_TOKEN`:
+
+```bash
+curl -H "Authorization: Bearer $DASHBOARD_TOKEN" http://127.0.0.1:8080/api/stats
+curl -H "Authorization: Bearer $DASHBOARD_TOKEN" http://127.0.0.1:8080/api/cases
+```
+
+Do not expose the dashboard directly on the public internet: put it behind a
+TLS reverse proxy and keep the token secret.
 
 ## Requirements
 

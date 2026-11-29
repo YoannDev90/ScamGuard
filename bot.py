@@ -198,6 +198,13 @@ async def setup_hook() -> None:
             log.debug("Background flush done")
     bot._flush_task = asyncio.create_task(_periodic_flush())
 
+    from core.dashboard import start_dashboard
+    try:
+        bot.dashboard = await start_dashboard(bot)
+    except Exception as exc:
+        bot.dashboard = None
+        log.error("Dashboard failed to start: %s", exc)
+
     if not getattr(bot, "light_mode", False):
         monitor = bot.get_cog("Monitor")
         if monitor:
