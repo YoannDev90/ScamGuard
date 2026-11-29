@@ -258,6 +258,13 @@ class Monitor(commands.Cog, name="Monitor"):
             result["factors"].append(t(gc, "honeypot.triggered"))
             result["reason"] = f"Score {result['score']} (honeypot)"
             log.warning("Honeypot message msg=%d author=%d guild=%d", message.id, uid, gid)
+            me = message.guild.me
+            if me and message.channel.permissions_for(me).manage_messages:
+                try:
+                    await message.delete()
+                    log.info("Honeypot message deleted msg=%d guild=%d", message.id, gid)
+                except discord.HTTPException:
+                    log.debug("Honeypot delete failed msg=%d guild=%d", message.id, gid)
         is_scam = result["is_scam"] or bool(result.get("image_flag"))
         is_sus = not is_scam and result["score"] >= gc.get("score_warn", 30)
 
