@@ -68,6 +68,15 @@ DEV_GUILD_ID=123456789012345678
 
 Replace with your test server's ID (enable Developer Mode in Discord → right-click server → Copy ID).
 
+Optional — custom-status scanning requires the **presence** privileged intent:
+
+1. Open the Discord Developer Portal → your application → Bot.
+2. Enable **Presence Intent**.
+3. Add `ENABLE_PRESENCE_INTENT=1` to `.env`.
+
+Without this flag, the bot starts normally but does not receive presence
+updates. The `signal_presence_enabled` guild setting also needs to be `true`.
+
 ## Step 5: Run
 
 ```bash

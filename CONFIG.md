@@ -99,8 +99,25 @@ You can modify `config/settings.json` directly or use `/config set <key> <value>
 | `attachment_scan_enabled` | `true` | Score suspicious non-image attachments |
 | `suspicious_extensions` | `[".exe", ...]` | Extensions treated as suspicious |
 | `archive_extensions` | `[".zip", ...]` | Archive extensions given a smaller score |
+| `attachment_double_ext_score` | `30` | Score for `invoice.pdf.exe` and similar names |
+| `attachment_rtlo_score` | `30` | Score for right-to-left override characters in filenames |
+| `attachment_hidden_ext_score` | `20` | Score for trailing spaces/dots hiding the real extension |
+| `attachment_mime_mismatch_score` | `20` | Score when a safe extension carries an executable MIME type |
+| `attachment_no_ext_dangerous_mime_score` | `20` | Score for an executable MIME type with no extension |
+| `archive_inspect_enabled` | `false` | Download and inspect ZIP metadata (opt-in) |
+| `archive_max_size` | `10485760` | Maximum archive size to inspect |
+| `archive_max_entries` | `500` | Maximum entries read from an archive |
+| `archive_max_uncompressed` | `104857600` | Uncompressed-size safety limit |
+| `archive_encrypted_score` | `20` | Score for a password-protected ZIP |
+| `archive_executable_score` | `25` | Score when an archive contains an executable |
+| `archive_password_hint_score` | `5` | Score when the archive filename mentions a password |
+| `archive_nested_score` | `10` | Score when an archive contains another archive |
 | `qr_enabled` | `true` | Decode QR codes and check their payloads |
 | `qr_score` | `5` | Score added when a QR code is found |
+
+ZIP inspection uses the standard library. RAR and 7z inspection use the
+optional `rarfile` and `py7zr` packages when installed; otherwise those formats
+fall back to filename and MIME checks.
 
 ### User Signals
 
@@ -134,6 +151,51 @@ You can modify `config/settings.json` directly or use `/config set <key> <value>
 | `signal_template_reuse_window` | `86400` | Cross-guild template retention (seconds) |
 | `signal_template_reuse_min_length` | `40` | Minimum text length for template matching |
 | `signal_template_reuse_score` | `25` | Bonus when the same template is seen in another guild |
+| `signal_typing_enabled` | `true` | Collect typing timing for weak signals |
+| `typing_absent_score` | `3` | No typing seen before a URL/image from a new account |
+| `typing_fast_score` | `2` | Message sent under `typing_fast_seconds` after typing started |
+| `typing_stale_score` | `1` | Message sent after `typing_stale_seconds` |
+| `typing_fast_seconds` | `1.5` | Fast-typing threshold |
+| `typing_stale_seconds` | `120` | Stale-typing threshold |
+| `typing_new_account_days` | `30` | Account age for `typing_absent` |
+| `signal_presence_enabled` | `false` | Scan custom statuses (requires the presence intent) |
+| `status_url_score` | `10` | URL in a custom status |
+| `status_keyword_score` | `10` | Scam keyword in a custom status |
+| `status_invite_score` | `10` | Discord invite in a custom status |
+| `status_lookalike_score` | `15` | Punycode/homoglyph URL in a custom status |
+| `status_scan_ttl` | `3600` | How long a status risk stays attached to the member |
+| `status_scan_cooldown` | `300` | Minimum delay between two status scans for one member |
+
+### Context Signals
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `webhook_score` | `10` | Message sent by an untrusted webhook |
+| `trusted_webhook_ids` | `[]` | Webhook IDs that do not get the webhook signal |
+| `staff_role_ids` | `[]` | Roles considered staff for mention detection |
+| `staff_mention_score` | `10` | Mention of a staff role or member |
+| `everyone_mention_score` | `10` | `@everyone` or `@here` mention |
+
+### Reputation And Graph
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `reputation_enabled` | `true` | Use prior case statuses as context |
+| `reputation_prior_scam_score` | `10` | Points per prior confirmed case |
+| `reputation_max_score` | `20` | Maximum reputation points |
+| `reputation_trust_discount` | `5` | Discount per prior false positive |
+| `reputation_trust_max_discount` | `15` | Maximum trust discount |
+| `reputation_min_cases` | `1` | Minimum confirmed cases before scoring |
+| `invite_graph_enabled` | `false` | Resolve inviters through `guild.invites()` (opt-in) |
+| `invite_graph_window` | `600` | Invite-cluster window in seconds |
+| `invite_cluster_threshold` | `3` | Joins through one inviter before the signal fires |
+| `invite_cluster_score` | `10` | Invite-cluster bonus |
+| `inviter_flagged_score` | `15` | Bonus when the inviter has confirmed cases |
+| `account_cluster_enabled` | `true` | Detect clusters of newly created accounts |
+| `account_cluster_window` | `600` | Join window in seconds |
+| `account_cluster_threshold` | `3` | New accounts in the window before the signal fires |
+| `account_cluster_score` | `10` | Account-cluster bonus |
+| `account_cluster_max_age_days` | `7` | Maximum account age for the cluster |
 
 ### Signal Families
 
@@ -160,16 +222,22 @@ Family mapping:
 - **identity**: account age, join age, first interaction, first message delay,
   avatar, username patterns.
 - **behavior**: cross-posting, bursts, channel rate anomalies, join bursts,
-  edits that add URLs, delete/repost, cross-guild template reuse.
+  edits that add URLs, delete/repost, cross-guild template reuse, invite and
+  account clusters.
 - **content**: keywords, OCR text, AI verdict, text-only factors.
-- **links**: URL, domain, shortener, invite and redirect factors.
-- **media**: banned images, attachments, archives, VirusTotal, QR codes.
-- **context**: honeypot, raid, webhook and mention factors.
+- **links**: URL, domain, shortener, invite, redirect, punycode, mixed-script
+  and lookalike-domain factors.
+- **media**: banned images, attachment names/MIME, archives, VirusTotal, QR
+  codes.
+- **context**: honeypot, raid, webhooks, staff/everyone mentions, custom
+  status risk, reputation and flagged inviters.
 - **weak**: presence and typing signals, capped at 5 points.
 
 Each result also includes a `signal_breakdown` object with raw points,
 per-family caps and effective scores. When a family reaches its cap, the alert
-shows a line such as `behavior_cap 35/35`.
+shows a line such as `behavior_cap 35/35`. Reputation trust discounts are
+applied after the family caps and exposed in `adjustments`; `final_total` is the
+score actually compared with the alert threshold.
 
 ### URL Detection
 
@@ -177,6 +245,20 @@ shows a line such as `behavior_cap 35/35`.
 |-----|---------|-------------|
 | `trusted_domains` | `["discord.com","youtube.com",...]` | Skipped for all URL checks |
 | `url_shorteners` | `["bit.ly","tinyurl.com",...]` | Known shortener domains |
+| `url_redirect_enabled` | `true` | Follow non-shortener redirects |
+| `url_redirect_max_urls` | `3` | Maximum URLs resolved per message |
+| `url_redirect_max_hops` | `5` | Maximum redirect hops |
+| `url_redirect_timeout` | `3.0` | Per-request timeout in seconds |
+| `url_redirect_chain_score` | `5` | 3+ hop chain bonus |
+| `url_redirect_cross_domain_score` | `10` | Redirect changes domain |
+| `url_redirect_meta_refresh_score` | `15` | HTML meta/JS redirect detected |
+| `url_redirect_loop_score` | `10` | Redirect loop detected |
+| `url_redirect_to_ip_score` | `10` | Redirect ends on an IP address |
+| `url_punycode_score` | `10` | Punycode (`xn--`) hostname |
+| `url_mixed_script_score` | `15` | Latin + Cyrillic/Greek hostname |
+| `url_lookalike_score` | `20` | Hostname resembles a trusted/brand domain |
+| `url_userinfo_score` | `20` | `user@host` URL trick |
+| `brand_domains` | `["paypal.com", ...]` | Brand domains used for lookalike comparison |
 | `suspect_tlds` | `[".xyz",".top",".gq",...]` | Suspicious TLDs |
 | `url_new_domain_days` | `30` | Domain age threshold |
 | `url_new_domain_score` | `25` | New domain bonus |
@@ -426,13 +508,26 @@ Before keyword matching, text is normalized: NFKC, invisible control characters 
 | Edit adds URL | behavior | +20 |
 | Delete then repost | behavior | +15 |
 | Cross-guild template reuse | behavior | +25 |
+| Invite/account cluster | behavior | +10 |
 | URL shortener | links | +15 |
 | IP-based domain | links | +20 |
 | Suspect TLD | links | +10 |
 | New domain | links | +25 |
 | New/small Discord invite | links | up to +30 |
+| Redirect chain / cross-domain | links | +5 to +15 |
+| Punycode / mixed-script domain | links | +10 to +15 |
+| Lookalike domain / userinfo trick | links | +20 |
 | Banned image | media | +50 |
 | QR code in image | media | +5 |
+| Double extension / RTLO | media | +30 |
+| MIME mismatch | media | +20 |
+| Encrypted archive | media | +20 |
+| Executable inside archive | media | +25 |
+| Unknown webhook | context | +10 |
+| Staff/everyone mention | context | +10 |
+| Prior confirmed cases | context | up to +20 |
+| Prior false positives | adjustment | up to -15 |
+| Typing/status weak signals | weak | +1 to +3 |
 | AI verdict | content | +30 (if enabled and flagged) |
 
 ---
@@ -447,6 +542,7 @@ Before keyword matching, text is normalized: NFKC, invisible control characters 
 | `DASHBOARD_USERS` | No | Named dashboard tokens as `name:token,name2:token2`; audit records the name |
 | `DASHBOARD_HOST` | No | Dashboard bind address (default `127.0.0.1`) |
 | `DASHBOARD_PORT` | No | Dashboard port (default `8080`) |
+| `ENABLE_PRESENCE_INTENT` | No | Set to `1` to enable custom-status scanning; requires the privileged presence intent in the Discord portal |
 | `OPENAI_API_KEY` | For AI | OpenAI API key |
 | `ANTHROPIC_API_KEY` | For AI | Anthropic API key |
 | Any key from `providers.json` | For AI | Custom provider key |
