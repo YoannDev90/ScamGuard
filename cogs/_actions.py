@@ -8,7 +8,7 @@ import time
 from typing import Optional
 
 import discord
-from core.cases import add_temp_action
+from core.cases import add_temp_action, delete_quarantine_snapshot, save_quarantine_snapshot
 from core.config import get_guild_config
 from core.i18n import t
 
@@ -143,7 +143,16 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
                 role_id = action.get("role_id") or gc.get("quarantine_role_id")
                 role = guild.get_role(role_id) if role_id else None
                 if role:
-                    await member.edit(roles=[role], reason=reason)
+                    previous_roles = [
+                        r.id for r in member.roles
+                        if r != guild.default_role and r != role and not r.managed
+                    ]
+                    save_quarantine_snapshot(guild.id, member.id, role.id, previous_roles)
+                    try:
+                        await member.edit(roles=[role], reason=reason)
+                    except Exception:
+                        delete_quarantine_snapshot(guild.id, member.id)
+                        raise
                     log.warning("Action: quarantine %d role=%s guild=%d", member.id, role.name, guild.id)
                 else:
                     log.debug("Action: quarantine role %s not found guild=%d", role_id, guild.id)

@@ -36,6 +36,15 @@ CREATE TABLE IF NOT EXISTS temp_actions (
     expires_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_temp_expiry ON temp_actions (expires_at);
+CREATE TABLE IF NOT EXISTS quarantine_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    quarantine_role_id INTEGER,
+    role_ids TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quarantine_user ON quarantine_snapshots (guild_id, user_id);
 """
 
 
@@ -132,3 +141,35 @@ def due_temp_actions(now: float) -> list[dict]:
 
 def delete_temp_action(action_id: int) -> None:
     _run("DELETE FROM temp_actions WHERE id = ?", (action_id,))
+
+
+def save_quarantine_snapshot(
+    guild_id: int,
+    user_id: int,
+    quarantine_role_id: int | None,
+    role_ids: list[int],
+) -> None:
+    """Remember the member's roles so a false positive can undo the quarantine."""
+    _run("DELETE FROM quarantine_snapshots WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
+    _run(
+        "INSERT INTO quarantine_snapshots (guild_id, user_id, quarantine_role_id, role_ids, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (guild_id, user_id, quarantine_role_id, ",".join(str(r) for r in role_ids), time.time()),
+    )
+
+
+def get_quarantine_snapshot(guild_id: int, user_id: int) -> dict | None:
+    row = _run(
+        "SELECT * FROM quarantine_snapshots WHERE guild_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1",
+        (guild_id, user_id),
+        fetch="one",
+    )
+    if not row:
+        return None
+    snapshot = dict(row)
+    snapshot["role_ids"] = [int(r) for r in snapshot["role_ids"].split(",") if r]
+    return snapshot
+
+
+def delete_quarantine_snapshot(guild_id: int, user_id: int) -> None:
+    _run("DELETE FROM quarantine_snapshots WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))

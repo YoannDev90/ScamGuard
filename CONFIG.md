@@ -329,7 +329,7 @@ When a message is flagged, the bot executes all actions configured for the trigg
 
 Actions are executed on **every** flagged message. The `cooldown_seconds` only suppresses the **alert embed**, not the actions.
 
-Available action types: `delete`, `warn`, `kick`, `ban`, `tempban`, `softban`, `timeout`, `quarantine`, `notify_channel`, `notify_role`, `notify_user`, `add_role`, `remove_role`, `log`. `tempban` takes a `duration` in minutes and is automatically undone by a background sweep. `quarantine` moves the member to `quarantine_role_id` and removes their other roles.
+Available action types: `delete`, `warn`, `kick`, `ban`, `tempban`, `softban`, `timeout`, `quarantine`, `notify_channel`, `notify_role`, `notify_user`, `add_role`, `remove_role`, `log`. `tempban` takes a `duration` in minutes and is automatically undone by a background sweep. `quarantine` snapshots the member's roles, moves them to `quarantine_role_id`, and removes their other roles; marking the alert as a false positive restores the snapshotted roles.
 
 If `delete` is in the action list and the bot has `manage_messages` permission, it also **batch-cleans** recent messages from the same user across all channels.
 
