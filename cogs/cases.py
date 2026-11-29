@@ -64,9 +64,9 @@ class Cases(commands.Cog, name="Cases"):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    case = app_commands.Group(name="case", description="ScamGuard cases and appeals")
+    case = app_commands.Group(name="case", description=app_commands.locale_str("ScamGuard cases and appeals"))
 
-    @case.command(name="view", description="Show a case")
+    @case.command(name="view", description=app_commands.locale_str("Show a case"))
     @app_commands.guild_only()
     @app_commands.describe(case_id="Case number")
     async def case_view(self, interaction: discord.Interaction, case_id: int) -> None:
@@ -80,7 +80,7 @@ class Cases(commands.Cog, name="Cases"):
             return
         await interaction.response.send_message(embed=_case_embed(record, gc), ephemeral=True)
 
-    @case.command(name="list", description="List recent cases")
+    @case.command(name="list", description=app_commands.locale_str("List recent cases"))
     @app_commands.guild_only()
     @app_commands.choices(status=STATUS_CHOICES)
     @app_commands.describe(status="Filter by status")
@@ -98,7 +98,7 @@ class Cases(commands.Cog, name="Cases"):
         embed = discord.Embed(title=t(gc, "case.list_title"), description="\n".join(lines), colour=0x3498DB)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @case.command(name="note", description="Add a moderator note to a case")
+    @case.command(name="note", description=app_commands.locale_str("Add a moderator note to a case"))
     @app_commands.guild_only()
     @app_commands.describe(case_id="Case number", note="Note text")
     async def case_note(self, interaction: discord.Interaction, case_id: int, note: str) -> None:
@@ -114,7 +114,7 @@ class Cases(commands.Cog, name="Cases"):
         add_note(case_id, interaction.user.id, note)
         await interaction.followup.send(t(gc, "case.note_added", case_id=case_id), ephemeral=True)
 
-    @case.command(name="close", description="Close a case")
+    @case.command(name="close", description=app_commands.locale_str("Close a case"))
     @app_commands.guild_only()
     @app_commands.describe(case_id="Case number")
     async def case_close(self, interaction: discord.Interaction, case_id: int) -> None:
@@ -130,7 +130,7 @@ class Cases(commands.Cog, name="Cases"):
         set_status(case_id, "closed")
         await interaction.followup.send(t(gc, "case.closed", case_id=case_id), ephemeral=True)
 
-    @case.command(name="appeal", description="Appeal a case you own")
+    @case.command(name="appeal", description=app_commands.locale_str("Appeal a case you own"))
     @app_commands.describe(case_id="Case number", message="Why should this case be reviewed?")
     async def case_appeal(self, interaction: discord.Interaction, case_id: int, message: str) -> None:
         gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None

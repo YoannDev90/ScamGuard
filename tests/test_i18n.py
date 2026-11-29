@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from discord import Locale, app_commands
+
 from core.i18n import _STRINGS, t
+from core.translator import ScamGuardTranslator
 
 
 class GuildConfigStub:
@@ -35,3 +38,12 @@ def test_missing_key_is_returned_as_is() -> None:
 
 def test_placeholders_are_formatted() -> None:
     assert "test" in t(GuildConfigStub("en"), "alert.generic", trigger="test")
+
+
+async def test_command_descriptions_are_translated_in_french() -> None:
+    translator = ScamGuardTranslator()
+    description = app_commands.locale_str("Show a case")
+
+    assert await translator.translate(description, Locale.french, None) == "Afficher un dossier"
+    assert await translator.translate(description, Locale.american_english, None) is None
+    assert await translator.translate(app_commands.locale_str("Unknown"), Locale.french, None) is None

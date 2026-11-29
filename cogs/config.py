@@ -112,10 +112,11 @@ _KW_PER_PAGE = 20
 class KeywordPageView(discord.ui.View):
     """Paginated view for keyword listing."""
 
-    def __init__(self, lines: list[str], total: int) -> None:
+    def __init__(self, lines: list[str], total: int, gc) -> None:
         super().__init__(timeout=120)
         self.lines = lines
         self.total = total
+        self.gc = gc
         self.page = 0
         self.max_page = max(0, (len(lines) - 1) // _KW_PER_PAGE)
         self._update_buttons()
@@ -130,11 +131,11 @@ class KeywordPageView(discord.ui.View):
         chunk = self.lines[start:end]
         text = "\n".join(chunk)
         embed = discord.Embed(
-            title=f"Keywords ({self.total})",
-            description=text or "None",
+            title=t(self.gc, "config.keywords.title", count=self.total),
+            description=text or t(self.gc, "config.none"),
             colour=discord.Colour.blue(),
         )
-        embed.set_footer(text=f"Page {self.page + 1}/{self.max_page + 1}")
+        embed.set_footer(text=t(self.gc, "config.page", page=self.page + 1, pages=self.max_page + 1))
         return embed
 
     @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary)
@@ -153,26 +154,26 @@ class KeywordPageView(discord.ui.View):
         self.stop()
 
 
-class ConfigModal(discord.ui.Modal, title="Config value"):
-    def __init__(self, key: str, current, expected: type | tuple) -> None:
-        super().__init__(title=f"Set {key}")
+class ConfigModal(discord.ui.Modal):
+    def __init__(self, key: str, current, expected: type | tuple, gc) -> None:
+        super().__init__(title=t(gc, "config.modal.set", key=key))
         self.key = key
         self.expected = expected
+        self.gc = gc
         label = key[:45]
         default = str(current) if current is not None else ""
         kwargs = dict(label=label, default=default, required=True)
         if expected is bool:
-            self.value = discord.ui.TextInput(**kwargs, placeholder="true / false", max_length=5)
+            self.value = discord.ui.TextInput(**kwargs, placeholder=t(gc, "config.modal.bool_placeholder"), max_length=5)
         elif expected in (int, float):
-            self.value = discord.ui.TextInput(**kwargs, placeholder="Number", max_length=20)
+            self.value = discord.ui.TextInput(**kwargs, placeholder=t(gc, "config.modal.number_placeholder"), max_length=20)
         elif expected in (list, dict):
-            self.value = discord.ui.TextInput(**kwargs, placeholder="JSON", max_length=2000, style=discord.TextStyle.paragraph)
+            self.value = discord.ui.TextInput(**kwargs, placeholder=t(gc, "config.modal.json_placeholder"), max_length=2000, style=discord.TextStyle.paragraph)
         else:
             self.value = discord.ui.TextInput(**kwargs, max_length=1000)
         self.add_item(self.value)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        from core.config import get_guild_config
         gc = get_guild_config(interaction.guild_id)
         raw = self.value.value.strip()
         parsed = _parse_value(raw)
@@ -181,35 +182,41 @@ class ConfigModal(discord.ui.Modal, title="Config value"):
             if isinstance(exp, tuple):
                 if not isinstance(parsed, exp):
                     names = " or ".join(t.__name__ for t in exp)
-                    await interaction.response.send_message(f"`{self.key}` expects {names}, got `{type(parsed).__name__}`.", ephemeral=True)
+                    await interaction.response.send_message(
+                        t(gc, "config.modal.expected_many", key=self.key, expected=names, actual=type(parsed).__name__),
+                        ephemeral=True,
+                    )
                     return
             elif not isinstance(parsed, exp):
-                await interaction.response.send_message(f"`{self.key}` expects `{exp.__name__}`, got `{type(parsed).__name__}`.", ephemeral=True)
+                await interaction.response.send_message(
+                    t(gc, "config.modal.expected_one", key=self.key, expected=exp.__name__, actual=type(parsed).__name__),
+                    ephemeral=True,
+                )
                 return
         try:
             gc.set(self.key, parsed)
-            embed = discord.Embed(title="Config updated", colour=discord.Colour.green())
-            embed.add_field(name="Key", value=f"`{self.key}`", inline=True)
-            embed.add_field(name="Value", value=f"```{parsed}```", inline=False)
+            embed = discord.Embed(title=t(gc, "config.updated"), colour=discord.Colour.green())
+            embed.add_field(name=t(gc, "config.key"), value=f"`{self.key}`", inline=True)
+            embed.add_field(name=t(gc, "config.value"), value=f"```{parsed}```", inline=False)
             await interaction.response.send_message(embed=embed, ephemeral=True)
         except Exception as exc:
-            await interaction.response.send_message(f"Error: {exc}", ephemeral=True)
+            await interaction.response.send_message(t(gc, "config.error", error=exc), ephemeral=True)
 
 
 class Config(commands.Cog, name="Config"):
     """Configuration management — per-guild settings, actions, keywords."""
 
-    actions = app_commands.Group(name="actions", description="Manage actions", parent=config)
-    keywords = app_commands.Group(name="keywords", description="Manage keywords", parent=config)
-    whitelist = app_commands.Group(name="whitelist", description="Manage whitelists", parent=config)
-    versions = app_commands.Group(name="versions", description="Manage versions", parent=config)
+    actions = app_commands.Group(name="actions", description=app_commands.locale_str("Manage actions"), parent=config)
+    keywords = app_commands.Group(name="keywords", description=app_commands.locale_str("Manage keywords"), parent=config)
+    whitelist = app_commands.Group(name="whitelist", description=app_commands.locale_str("Manage whitelists"), parent=config)
+    versions = app_commands.Group(name="versions", description=app_commands.locale_str("Manage versions"), parent=config)
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
     # ── Show ─────────────────────────────────────────────────────────
 
-    @config.command(name="show", description="Show server configuration")
+    @config.command(name="show", description=app_commands.locale_str("Show server configuration"))
     async def config_show(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
@@ -220,7 +227,7 @@ class Config(commands.Cog, name="Config"):
         for k in kw:
             enabled = k.get("enabled", True)
             kw_lines.append(f"{'✅' if enabled else '❌'} `{k['word']}` weight={k['weight']} — {k.get('desc', '')}")
-        kw_text = "\n".join(kw_lines) if kw_lines else "Global defaults"
+        kw_text = "\n".join(kw_lines) if kw_lines else t(gc, "config.global_defaults")
 
         actions = gc.data.get("actions", {})
         act_lines = []
@@ -228,7 +235,7 @@ class Config(commands.Cog, name="Config"):
             for i, a in enumerate(actions.get(trigger, [])):
                 extra = ", ".join(f"{k}={v}" for k, v in a.items() if k != "type")
                 act_lines.append(f"`[{i}]` **{trigger}** → `{a['type']}` {extra}")
-        act_text = "\n".join(act_lines) if act_lines else "No actions configured"
+        act_text = "\n".join(act_lines) if act_lines else t(gc, "config.actions.none")
 
         settings_show = {
             "score_alert": gc.get("score_alert", 50),
@@ -250,7 +257,7 @@ class Config(commands.Cog, name="Config"):
             f"suspicious: {reactions_cfg.get('suspicious', '⚠️')}\n"
             f"banned_img: {reactions_cfg.get('banned_image', '🛡️')}\n"
             f"clear: {reactions_cfg.get('clear', '✅')}"
-        ) if reactions_cfg else "Defaults"
+        ) if reactions_cfg else t(gc, "config.defaults")
 
         ecfg = gc.get("embed_colors", {})
         embed_cfg = gc.get("embed_dark_red_threshold", 70)
@@ -259,47 +266,51 @@ class Config(commands.Cog, name="Config"):
             f"scam: #{ecfg.get('scam', 0xE74C3C):06x}\n"
             f"suspicious: #{ecfg.get('suspicious', 0xE67E22):06x}\n"
             f"banned_img: #{ecfg.get('banned_image', 0x9B59B6):06x}"
-        ) if ecfg else "Defaults"
+        ) if ecfg else t(gc, "config.defaults")
 
         embed = discord.Embed(
-            title=f"Configuration — {interaction.guild.name}",
+            title=t(gc, "config.show.title", guild=interaction.guild.name),
             colour=discord.Colour(_ec(gc, "config", 0x3498DB)),
             timestamp=discord.utils.utcnow(),
         )
-        embed.add_field(name=f"Keywords ({len(kw)})", value=f"```{kw_text[:900]}```", inline=False)
-        embed.add_field(name=f"Actions ({sum(len(v) for v in actions.values())})", value=act_text[:1000] or "None", inline=False)
-        embed.add_field(name="Reactions", value=react_text, inline=True)
-        embed.add_field(name="Embed colors", value=colors_text, inline=True)
-        embed.add_field(name="Settings", value=set_text, inline=False)
-        embed.set_footer(text=f"v{info['version']} • ID: {interaction.guild_id}")
+        embed.add_field(name=t(gc, "config.show.keywords", count=len(kw)), value=f"```{kw_text[:900]}```", inline=False)
+        embed.add_field(
+            name=t(gc, "config.show.actions", count=sum(len(v) for v in actions.values())),
+            value=act_text[:1000] or t(gc, "config.none"),
+            inline=False,
+        )
+        embed.add_field(name=t(gc, "config.show.reactions"), value=react_text, inline=True)
+        embed.add_field(name=t(gc, "config.show.colors"), value=colors_text, inline=True)
+        embed.add_field(name=t(gc, "config.show.settings"), value=set_text, inline=False)
+        embed.set_footer(text=t(gc, "config.show.footer", version=info["version"], guild_id=interaction.guild_id))
         await interaction.followup.send(embed=embed, ephemeral=True)
 
     # ── Get / Set ────────────────────────────────────────────────────
 
-    @config.command(name="get", description="Show a config value")
+    @config.command(name="get", description=app_commands.locale_str("Show a config value"))
     @app_commands.autocomplete(key=_key_autocomplete)
     async def config_get(self, interaction: discord.Interaction, key: str) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         val = gc.get(key)
-        embed = discord.Embed(title=f"Config: {key}", colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
-        embed.add_field(name="Value", value=f"```{val}```", inline=False)
-        embed.add_field(name="Type", value=type(val).__name__, inline=True)
+        embed = discord.Embed(title=t(gc, "config.get.title", key=key), colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
+        embed.add_field(name=t(gc, "config.value"), value=f"```{val}```", inline=False)
+        embed.add_field(name=t(gc, "config.type"), value=type(val).__name__, inline=True)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @config.command(name="set", description="Update a config value")
+    @config.command(name="set", description=app_commands.locale_str("Update a config value"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.autocomplete(key=_key_autocomplete)
     async def config_set(self, interaction: discord.Interaction, key: str) -> None:
         gc = get_guild_config(interaction.guild_id)
         current = gc.get(key)
         expected = SETTINGS_TYPES.get(key, str)
-        modal = ConfigModal(key, current, expected)
+        modal = ConfigModal(key, current, expected, gc)
         await interaction.response.send_modal(modal)
 
     # ── Alert channel (quick-setup) ──────────────────────────────────
 
-    @config.command(name="channel", description="Set the alert/log channel (quick setup)")
+    @config.command(name="channel", description=app_commands.locale_str("Set the alert/log channel (quick setup)"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(channel="Channel for alerts and logs (default: this channel)")
     async def config_channel(
@@ -308,20 +319,20 @@ class Config(commands.Cog, name="Config"):
         channel: Optional[discord.TextChannel] = None,
     ) -> None:
         await interaction.response.defer(ephemeral=True)
+        gc = get_guild_config(interaction.guild_id)
         target = channel or interaction.channel
         if not isinstance(target, discord.TextChannel):
-            await interaction.followup.send("Select a text channel.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.channel.select"), ephemeral=True)
             return
-        gc = get_guild_config(interaction.guild_id)
         gc.set("alert_channel_id", target.id)
         embed = discord.Embed(
-            title="✅ Alert channel set",
-            description=f"Alerts and logs will be sent to {target.mention}",
+            title=t(gc, "config.channel.title"),
+            description=t(gc, "config.channel.desc", channel=target.mention),
             colour=discord.Colour.green(),
         )
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @config.command(name="honeypot", description="Set the honeypot channel (omit to disable)")
+    @config.command(name="honeypot", description=app_commands.locale_str("Set the honeypot channel (omit to disable)"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(channel="Channel where any message is treated as a scam")
     async def config_honeypot(
@@ -333,40 +344,41 @@ class Config(commands.Cog, name="Config"):
         gc = get_guild_config(interaction.guild_id)
         if channel is None:
             gc.set("honeypot_channel_ids", [])
-            await interaction.followup.send("Honeypot disabled.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.honeypot.disabled"), ephemeral=True)
             return
         gc.set("honeypot_channel_ids", [channel.id])
-        await interaction.followup.send(f"Honeypot channel set to {channel.mention}.", ephemeral=True)
+        await interaction.followup.send(t(gc, "config.honeypot.set", channel=channel.mention), ephemeral=True)
 
-    @config.command(name="raid", description="Enable or disable automatic raid mode")
+    @config.command(name="raid", description=app_commands.locale_str("Enable or disable automatic raid mode"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(enabled="Turn automatic raid mode on or off")
     async def config_raid(self, interaction: discord.Interaction, enabled: bool) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         gc.set("raid_mode_enabled", enabled)
-        await interaction.followup.send(f"Raid mode {'enabled' if enabled else 'disabled'}.", ephemeral=True)
+        key = "config.raid.enabled" if enabled else "config.raid.disabled"
+        await interaction.followup.send(t(gc, key), ephemeral=True)
 
-    @config.command(name="quarantine", description="Set the quarantine role (omit to disable)")
+    @config.command(name="quarantine", description=app_commands.locale_str("Set the quarantine role (omit to disable)"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(role="Role applied by the quarantine action")
     async def config_quarantine(self, interaction: discord.Interaction, role: Optional[discord.Role] = None) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         gc.set("quarantine_role_id", role.id if role else None)
-        text = f"Quarantine role set to {role.mention}." if role else "Quarantine disabled."
+        text = t(gc, "config.quarantine.set", role=role.mention) if role else t(gc, "config.quarantine.disabled")
         await interaction.followup.send(text, ephemeral=True)
 
     # ── Actions ──────────────────────────────────────────────────────
 
-    @actions.command(name="list", description="List configured actions")
+    @actions.command(name="list", description=app_commands.locale_str("List configured actions"))
     @app_commands.choices(trigger=TRIGGER_CHOICES)
     async def config_actions_list(self, interaction: discord.Interaction, trigger: str = None) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         triggers = [trigger] if trigger else ["scam", "suspicious", "banned_image"]
         total = 0
-        embed = discord.Embed(title="Configured actions", colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
+        embed = discord.Embed(title=t(gc, "config.actions.title"), colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
         for trigger in triggers:
             actions = gc.get_actions(trigger)
             total += len(actions)
@@ -374,11 +386,11 @@ class Config(commands.Cog, name="Config"):
                 lines = [f"`[{i}]` **{a['type']}** " + ", ".join(f"{k}={v}" for k, v in a.items() if k != "type") for i, a in enumerate(actions)]
                 embed.add_field(name=f"▸ {trigger} ({len(actions)})", value="\n".join(lines), inline=False)
             else:
-                embed.add_field(name=f"▸ {trigger}", value="None", inline=False)
-        embed.set_footer(text=f"{total} action(s)")
+                embed.add_field(name=f"▸ {trigger}", value=t(gc, "config.none"), inline=False)
+        embed.set_footer(text=t(gc, "config.actions.footer", count=total))
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @actions.command(name="add", description="Add an action")
+    @actions.command(name="add", description=app_commands.locale_str("Add an action"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.choices(trigger=TRIGGER_CHOICES, action=ACTION_CHOICES)
     @app_commands.describe(
@@ -415,15 +427,15 @@ class Config(commands.Cog, name="Config"):
         if message:
             entry["message"] = message
         gc.add_action(trigger, entry)
-        embed = discord.Embed(title="Action added", colour=discord.Colour.green())
-        embed.add_field(name="Trigger", value=trigger, inline=True)
-        embed.add_field(name="Action", value=action, inline=True)
+        embed = discord.Embed(title=t(gc, "config.actions.added"), colour=discord.Colour.green())
+        embed.add_field(name=t(gc, "config.trigger"), value=trigger, inline=True)
+        embed.add_field(name=t(gc, "config.action"), value=action, inline=True)
         extra = ", ".join(f"{k}={v}" for k, v in entry.items() if k != "type")
         if extra:
-            embed.add_field(name="Parameters", value=extra, inline=False)
+            embed.add_field(name=t(gc, "config.parameters"), value=extra, inline=False)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @actions.command(name="remove", description="Remove an action by index")
+    @actions.command(name="remove", description=app_commands.locale_str("Remove an action by index"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.choices(trigger=TRIGGER_CHOICES)
     async def config_actions_remove(self, interaction: discord.Interaction, trigger: str, index: int) -> None:
@@ -431,63 +443,67 @@ class Config(commands.Cog, name="Config"):
         gc = get_guild_config(interaction.guild_id)
         ok = gc.remove_action(trigger, index)
         await interaction.followup.send(
-            f"Action `[{index}]` removed from `{trigger}`." if ok else "Invalid index.",
+            t(gc, "config.actions.removed", index=index, trigger=trigger) if ok else t(gc, "config.actions.invalid_index"),
             ephemeral=True,
         )
 
-    @actions.command(name="clear", description="Clear all actions for a trigger")
+    @actions.command(name="clear", description=app_commands.locale_str("Clear all actions for a trigger"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.choices(trigger=TRIGGER_CHOICES)
     async def config_actions_clear(self, interaction: discord.Interaction, trigger: str) -> None:
         await interaction.response.defer(ephemeral=True)
-        get_guild_config(interaction.guild_id).clear_actions(trigger)
-        await interaction.followup.send(f"Actions for `{trigger}` cleared.", ephemeral=True)
+        gc = get_guild_config(interaction.guild_id)
+        gc.clear_actions(trigger)
+        await interaction.followup.send(t(gc, "config.actions.cleared", trigger=trigger), ephemeral=True)
 
     # ── Keywords ─────────────────────────────────────────────────────
 
-    @keywords.command(name="list", description="List keywords")
+    @keywords.command(name="list", description=app_commands.locale_str("List keywords"))
     async def config_keywords_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         kw = gc.get_keywords()
         if not kw:
-            await interaction.followup.send("No keywords.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.keywords.none"), ephemeral=True)
             return
         lines = [f"{'✅' if k.get('enabled', True) else '❌'} `{k['word']}` weight={k['weight']} — {k.get('desc', '')}" for k in kw]
-        view = KeywordPageView(lines, len(kw))
+        view = KeywordPageView(lines, len(kw), gc)
         embed = view.build_page()
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
-    @keywords.command(name="add", description="Add a keyword")
+    @keywords.command(name="add", description=app_commands.locale_str("Add a keyword"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_keywords_add(self, interaction: discord.Interaction, word: str, weight: int, desc: str = "") -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         ok = gc.add_keyword(word, weight, desc)
-        await interaction.followup.send(f"Keyword `{word}` added." if ok else f"`{word}` already exists.", ephemeral=True)
+        key = "config.keywords.added" if ok else "config.keywords.exists"
+        await interaction.followup.send(t(gc, key, word=word), ephemeral=True)
 
-    @keywords.command(name="remove", description="Remove a keyword")
+    @keywords.command(name="remove", description=app_commands.locale_str("Remove a keyword"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_keywords_remove(self, interaction: discord.Interaction, word: str) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         ok = gc.remove_keyword(word)
-        await interaction.followup.send(f"Keyword `{word}` removed." if ok else f"`{word}` not found.", ephemeral=True)
+        key = "config.keywords.removed" if ok else "config.keywords.not_found"
+        await interaction.followup.send(t(gc, key, word=word), ephemeral=True)
 
-    @keywords.command(name="toggle", description="Enable/disable a keyword")
+    @keywords.command(name="toggle", description=app_commands.locale_str("Enable/disable a keyword"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_keywords_toggle(self, interaction: discord.Interaction, word: str) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         state = gc.toggle_keyword(word)
         if state is None:
-            await interaction.followup.send(f"`{word}` not found.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.keywords.not_found", word=word), ephemeral=True)
         else:
-            await interaction.followup.send(f"Keyword `{word}` {'enabled' if state else 'disabled'}.", ephemeral=True)
+            key = "config.keywords.enabled" if state else "config.keywords.disabled"
+            await interaction.followup.send(t(gc, key, word=word), ephemeral=True)
 
     # ── Ignore ───────────────────────────────────────────────────────
 
-    @config.command(name="ignore", description="Add/remove an ignored entity")
+    @config.command(name="ignore", description=app_commands.locale_str("Add/remove an ignored entity"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.choices(action=[
         app_commands.Choice(name="Add", value="add"),
@@ -507,24 +523,30 @@ class Config(commands.Cog, name="Config"):
         channel: Optional[discord.TextChannel] = None,
     ) -> None:
         await interaction.response.defer(ephemeral=True)
+        gc = get_guild_config(interaction.guild_id)
         entity = user or role or channel
         if not entity:
-            await interaction.followup.send("Specify a user, role or channel.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.ignore.select"), ephemeral=True)
             return
-        gc = get_guild_config(interaction.guild_id)
         ok = gc.toggle_ignored(target_type, entity.id, action)
         if ok:
-            await interaction.followup.send(f"{entity.mention} {'added to' if action == 'add' else 'removed from'} ignore list.", ephemeral=True)
+            key = "config.ignore.added" if action == "add" else "config.ignore.removed"
         else:
-            await interaction.followup.send(f"{entity.mention} already {'in' if action == 'add' else 'not in'} the list.", ephemeral=True)
+            key = "config.ignore.already" if action == "add" else "config.ignore.not_in"
+        await interaction.followup.send(t(gc, key, entity=entity.mention), ephemeral=True)
 
-    @config.command(name="ignore-list", description="List ignored users, roles and channels")
+    @config.command(name="ignore-list", description=app_commands.locale_str("List ignored users, roles and channels"))
     async def config_ignore_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         ignored = gc.data.get("ignored", {})
         lines = []
-        for key, label in [("user_ids", "Users"), ("role_ids", "Roles"), ("channel_ids", "Channels")]:
+        labels = (
+            ("user_ids", "config.ignore.users"),
+            ("role_ids", "config.ignore.roles"),
+            ("channel_ids", "config.ignore.channels"),
+        )
+        for key, label_key in labels:
             ids = ignored.get(key, [])
             if not ids:
                 continue
@@ -532,16 +554,20 @@ class Config(commands.Cog, name="Config"):
                 f"<@{i}>" if key == "user_ids" else (f"<@&{i}>" if key == "role_ids" else f"<#{i}>")
                 for i in ids
             )
-            lines.append(f"**{label}:** {mentions}")
+            lines.append(f"**{t(gc, label_key)}:** {mentions}")
         if not lines:
-            await interaction.followup.send("No ignored entities.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.ignore.none"), ephemeral=True)
             return
-        embed = discord.Embed(title="Ignored entities", description="\n".join(lines), colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
+        embed = discord.Embed(
+            title=t(gc, "config.ignore.title"),
+            description="\n".join(lines),
+            colour=discord.Colour(_ec(gc, "config", 0x3498DB)),
+        )
         await interaction.followup.send(embed=embed, ephemeral=True)
 
     # ── Whitelist domains ────────────────────────────────────────────
 
-    @whitelist.command(name="domain-add", description="Whitelist a domain (bypass URL checks)")
+    @whitelist.command(name="domain-add", description=app_commands.locale_str("Whitelist a domain (bypass URL checks)"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.choices(action=[
         app_commands.Choice(name="Add", value="add"),
@@ -558,24 +584,29 @@ class Config(commands.Cog, name="Config"):
         domain = domain.lower().removeprefix("www.").removeprefix("https://").removeprefix("http://").split("/")[0]
         if action == "add":
             ok = gc.add_whitelisted_domain(domain)
-            await interaction.followup.send(f"Domain `{domain}` whitelisted." if ok else f"`{domain}` already whitelisted.", ephemeral=True)
+            key = "config.whitelist.added" if ok else "config.whitelist.exists"
         else:
             ok = gc.remove_whitelisted_domain(domain)
-            await interaction.followup.send(f"Domain `{domain}` removed." if ok else f"`{domain}` not whitelisted.", ephemeral=True)
+            key = "config.whitelist.removed" if ok else "config.whitelist.not_found"
+        await interaction.followup.send(t(gc, key, domain=domain), ephemeral=True)
 
-    @whitelist.command(name="domains", description="List whitelisted domains")
+    @whitelist.command(name="domains", description=app_commands.locale_str("List whitelisted domains"))
     async def config_whitelist_domains_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         domains = gc.get_whitelisted_domains()
         if not domains:
-            await interaction.followup.send("No whitelisted domains.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.whitelist.domains_none"), ephemeral=True)
             return
         lines = [f"- `{d}`" for d in sorted(domains)]
-        embed = discord.Embed(title=f"Whitelisted domains ({len(domains)})", description="\n".join(lines), colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
+        embed = discord.Embed(
+            title=t(gc, "config.whitelist.domains_title", count=len(domains)),
+            description="\n".join(lines),
+            colour=discord.Colour(_ec(gc, "config", 0x3498DB)),
+        )
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @whitelist.command(name="user", description="Add/remove a user whitelisted for /test-detect")
+    @whitelist.command(name="user", description=app_commands.locale_str("Add/remove a user whitelisted for /test-detect"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.choices(action=[app_commands.Choice(name="Add", value="add"), app_commands.Choice(name="Remove", value="remove")])
     async def config_whitelist_user(self, interaction: discord.Interaction, action: str, user: discord.User) -> None:
@@ -583,64 +614,71 @@ class Config(commands.Cog, name="Config"):
         gc = get_guild_config(interaction.guild_id)
         if action == "add":
             ok = gc.add_whitelisted_user(user.id)
-            await interaction.followup.send(f"{user.mention} whitelisted for /test-detect." if ok else f"{user.mention} already whitelisted.", ephemeral=True)
+            key = "config.whitelist.user_added" if ok else "config.whitelist.user_exists"
         else:
             ok = gc.remove_whitelisted_user(user.id)
-            await interaction.followup.send(f"{user.mention} removed from whitelist." if ok else f"{user.mention} not in whitelist.", ephemeral=True)
+            key = "config.whitelist.user_removed" if ok else "config.whitelist.user_not_found"
+        await interaction.followup.send(t(gc, key, user=user.mention), ephemeral=True)
 
-    @whitelist.command(name="users", description="List users whitelisted for /test-detect")
+    @whitelist.command(name="users", description=app_commands.locale_str("List users whitelisted for /test-detect"))
     async def config_whitelist_users_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         users = gc.get_whitelisted_users()
         if not users:
-            await interaction.followup.send("No whitelisted users.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.whitelist.users_none"), ephemeral=True)
             return
         mentions = " ".join(f"<@{uid}>" for uid in users)
-        embed = discord.Embed(title=f"Whitelisted users ({len(users)})", description=mentions, colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
+        embed = discord.Embed(
+            title=t(gc, "config.whitelist.users_title", count=len(users)),
+            description=mentions,
+            colour=discord.Colour(_ec(gc, "config", 0x3498DB)),
+        )
         await interaction.followup.send(embed=embed, ephemeral=True)
 
     # ── Versions ─────────────────────────────────────────────────────
 
-    @versions.command(name="list", description="List configuration versions")
+    @versions.command(name="list", description=app_commands.locale_str("List configuration versions"))
     async def config_versions_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         vm = VersionManager(gc)
         versions = vm.list()
         if not versions:
-            await interaction.followup.send("No version history.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.versions.none"), ephemeral=True)
             return
         lines = [f"`v{v['version']}` — {v['date']}" for v in reversed(versions)]
-        embed = discord.Embed(title="Version history", description="\n".join(lines), colour=discord.Colour(_ec(gc, "config", 0x3498DB)))
-        embed.set_footer(text=f"Current version: v{gc.data.get('_version', 0)}")
+        embed = discord.Embed(
+            title=t(gc, "config.versions.title"),
+            description="\n".join(lines),
+            colour=discord.Colour(_ec(gc, "config", 0x3498DB)),
+        )
+        embed.set_footer(text=t(gc, "config.versions.current", version=gc.data.get("_version", 0)))
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @versions.command(name="revert", description="Revert to a previous version")
+    @versions.command(name="revert", description=app_commands.locale_str("Revert to a previous version"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_versions_revert(self, interaction: discord.Interaction, version: int) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         gc = get_guild_config(interaction.guild_id)
         vm = VersionManager(gc)
         ok = vm.revert(version)
-        if ok:
-            await interaction.followup.send(f"Config reverted to version `v{version}`.", ephemeral=True)
-        else:
-            await interaction.followup.send(f"Version `v{version}` not found.", ephemeral=True)
+        key = "config.versions.reverted" if ok else "config.versions.not_found"
+        await interaction.followup.send(t(gc, key, version=version), ephemeral=True)
 
     # ── Reset ────────────────────────────────────────────────────────
 
-    @config.command(name="reset", description="Reset guild config to defaults")
+    @config.command(name="reset", description=app_commands.locale_str("Reset guild config to defaults"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_reset(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
         gc.reset()
-        await interaction.followup.send("Config reset to defaults.", ephemeral=True)
+        await interaction.followup.send(t(gc, "config.reset.done"), ephemeral=True)
 
     # ── Banned image ─────────────────────────────────────────────────
 
-    @config.command(name="banned-add", description="Add a banned image (phash) by upload or URL")
+    @config.command(name="banned-add", description=app_commands.locale_str("Add a banned image (phash) by upload or URL"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(
         image="Upload the image file",
@@ -656,8 +694,9 @@ class Config(commands.Cog, name="Config"):
     ) -> None:
         await interaction.response.defer(ephemeral=True)
 
+        gc = get_guild_config(interaction.guild_id)
         if not image and not url:
-            await interaction.followup.send("Upload an image or provide a URL.", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.banned.upload"), ephemeral=True)
             return
 
         try:
@@ -668,11 +707,11 @@ class Config(commands.Cog, name="Config"):
             else:
                 monitor = self.bot.get_cog("Monitor")
                 if not monitor:
-                    await interaction.followup.send("Detection system not ready.", ephemeral=True)
+                    await interaction.followup.send(t(gc, "config.banned.not_ready"), ephemeral=True)
                     return
                 data = await monitor.detector._download(url, max_size=10_485_760)
                 if not data:
-                    await interaction.followup.send("Failed to download image from URL.", ephemeral=True)
+                    await interaction.followup.send(t(gc, "config.banned.download_failed"), ephemeral=True)
                     return
 
             from PIL import Image as PILImage
@@ -692,20 +731,20 @@ class Config(commands.Cog, name="Config"):
             if detector:
                 detector.detector.invalidate_banned_cache()
 
-            embed = discord.Embed(title="✅ Banned image added", colour=discord.Colour.green())
-            embed.add_field(name="File", value=f"`{path.name}`", inline=True)
-            embed.add_field(name="phash", value=f"`{h}`", inline=True)
-            embed.add_field(name="Size", value=f"{img.size[0]}×{img.size[1]}", inline=True)
+            embed = discord.Embed(title=t(gc, "config.banned.added"), colour=discord.Colour.green())
+            embed.add_field(name=t(gc, "config.file"), value=f"`{path.name}`", inline=True)
+            embed.add_field(name=t(gc, "config.phash"), value=f"`{h}`", inline=True)
+            embed.add_field(name=t(gc, "config.size"), value=f"{img.size[0]}×{img.size[1]}", inline=True)
             embed.set_thumbnail(url="attachment://image.png")
             await interaction.followup.send(embed=embed, ephemeral=True)
 
         except Exception as exc:
             log.exception("banned-add failed")
-            await interaction.followup.send(f"Error: {exc}", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.error", error=exc), ephemeral=True)
 
     # ── Export / Import ──────────────────────────────────────────────
 
-    @config.command(name="export", description="Export guild config as JSON")
+    @config.command(name="export", description=app_commands.locale_str("Export guild config as JSON"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_export(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -716,46 +755,50 @@ class Config(commands.Cog, name="Config"):
         fp = io.BytesIO(data.encode())
         await interaction.followup.send(file=discord.File(fp, f"scanguard_config_{interaction.guild_id}.json"), ephemeral=True)
 
-    @config.command(name="import", description="Import guild config from a JSON file")
+    @config.command(name="import", description=app_commands.locale_str("Import guild config from a JSON file"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_import(self, interaction: discord.Interaction, file: discord.Attachment) -> None:
         await interaction.response.defer(ephemeral=True)
+        gc = get_guild_config(interaction.guild_id)
         try:
             import json
             data = json.loads(await file.read())
             if not isinstance(data, dict):
-                raise ValueError("Root must be a JSON object")
+                raise ValueError(t(gc, "config.import.invalid_root"))
             for required in ("guild_id", "settings", "keywords", "actions"):
                 if required not in data:
-                    raise ValueError(f"Missing required field: '{required}'")
+                    raise ValueError(t(gc, "config.import.missing_field", field=required))
             if not isinstance(data["settings"], dict) or not isinstance(data["keywords"], list) or not isinstance(data["actions"], dict):
-                raise ValueError("settings, keywords, and actions must have correct types")
-            gc = get_guild_config(interaction.guild_id)
+                raise ValueError(t(gc, "config.import.invalid_types"))
             data["guild_id"] = interaction.guild_id
             data["_version"] = gc.data.get("_version", 0) + 1
             gc.data = data
             gc._invalidate_cache()
             gc._save()
-            await interaction.followup.send(f"Config imported — {len(data['keywords'])} keywords, {len(data['settings'])} settings.", ephemeral=True)
+            await interaction.followup.send(
+                t(gc, "config.import.done", keywords=len(data["keywords"]), settings=len(data["settings"])),
+                ephemeral=True,
+            )
         except Exception as exc:
-            await interaction.followup.send(f"Import failed: {exc}", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.import.failed", error=exc), ephemeral=True)
 
     # ── Reload ───────────────────────────────────────────────────────
 
-    @config.command(name="reload", description="Reload global config from files")
+    @config.command(name="reload", description=app_commands.locale_str("Reload global config from files"))
     @app_commands.default_permissions(manage_guild=True)
     async def config_reload(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
+        gc = get_guild_config(interaction.guild_id)
         try:
             global_cfg.reload()
             clear_guild_config_cache()
             kw_count = len(global_cfg.keywords)
             await interaction.followup.send(
-                f"Config reloaded — {kw_count} global keywords.",
+                t(gc, "config.reload.done", count=kw_count),
                 ephemeral=True,
             )
         except Exception as exc:
-            await interaction.followup.send(f"Error: {exc}", ephemeral=True)
+            await interaction.followup.send(t(gc, "config.error", error=exc), ephemeral=True)
 
 
 # ── Setup wizard ─────────────────────────────────────────────────────────
@@ -1002,7 +1045,7 @@ class ConfigSetup(commands.Cog, name="Setup"):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    @app_commands.command(name="setup", description="Interactive setup wizard — configure the bot in a few clicks")
+    @app_commands.command(name="setup", description=app_commands.locale_str("Interactive setup wizard — configure the bot in a few clicks"))
     async def setup(self, interaction: discord.Interaction) -> None:
         gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None
         if not interaction.guild:
@@ -1017,7 +1060,7 @@ class ConfigSetup(commands.Cog, name="Setup"):
         await interaction.response.defer(ephemeral=True)
         await view.render_initial(interaction)
 
-    @app_commands.command(name="guide", description="Quick overview: what the bot does and how to use it")
+    @app_commands.command(name="guide", description=app_commands.locale_str("Quick overview: what the bot does and how to use it"))
     async def guide(self, interaction: discord.Interaction) -> None:
         gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None
         embed = discord.Embed(

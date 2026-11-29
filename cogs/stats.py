@@ -20,7 +20,7 @@ class Stats(commands.Cog, name="Stats"):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    @app_commands.command(name="stats", description="Show detection statistics for this server")
+    @app_commands.command(name="stats", description=app_commands.locale_str("Show detection statistics for this server"))
     @app_commands.guild_only()
     async def stats(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -41,7 +41,7 @@ class Stats(commands.Cog, name="Stats"):
         embed.set_footer(text=f"ID: {interaction.guild_id}")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @app_commands.command(name="stats-reset", description="Reset detection statistics for this server")
+    @app_commands.command(name="stats-reset", description=app_commands.locale_str("Reset detection statistics for this server"))
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def stats_reset(self, interaction: discord.Interaction) -> None:

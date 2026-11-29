@@ -164,6 +164,8 @@ async def setup_hook() -> None:
             parent = parent.parent
         log.debug("  /%s (%s)", path, type(c).__name__)
     log.info("Commands in tree: %d", len(cmds))
+    from core.translator import ScamGuardTranslator
+    bot.tree.set_translator(ScamGuardTranslator())
     try:
         await bot.tree.sync()
         log.info("Global commands synced (propagation may take up to 1h)")

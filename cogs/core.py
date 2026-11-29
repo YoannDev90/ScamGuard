@@ -20,7 +20,7 @@ class Core(commands.Cog, name="Core"):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    @app_commands.command(name="ping", description="Show bot latency")
+    @app_commands.command(name="ping", description=app_commands.locale_str("Show bot latency"))
     async def ping(self, interaction: discord.Interaction) -> None:
         gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None
         start = time.perf_counter()
@@ -33,7 +33,7 @@ class Core(commands.Cog, name="Core"):
         embed.add_field(name=t(gc, "core.response_time"), value=f"**{response_ms}** ms")
         await interaction.edit_original_response(content=None, embed=embed)
 
-    @app_commands.command(name="test-detect", description="Analyze a message against keywords")
+    @app_commands.command(name="test-detect", description=app_commands.locale_str("Analyze a message against keywords"))
     @app_commands.guild_only()
     @app_commands.describe(message_id="Message ID", channel="Channel (default: current)")
     async def test_detect(
@@ -109,7 +109,7 @@ class Core(commands.Cog, name="Core"):
 
     # ── Scan ─────────────────────────────────────────────────────────
 
-    @app_commands.command(name="scan", description="Scan recent messages in a channel")
+    @app_commands.command(name="scan", description=app_commands.locale_str("Scan recent messages in a channel"))
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(
