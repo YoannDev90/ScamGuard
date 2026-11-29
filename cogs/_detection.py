@@ -22,6 +22,7 @@ import aiohttp
 import discord
 from core.ai_config import ai_config
 from core.config import GuildConfig, config as global_cfg
+from core.signals import score_factors
 
 log = logging.getLogger("cogs.detection")
 
@@ -75,6 +76,17 @@ _SEEN_USERS_MAX = 10000
 _CROSSPOST_MAX = 1000
 _MEMO_OCR_MAX = 500
 _OCR_CACHE_MAX_FILES = 2000
+# Behavioural caches (in-memory, bounded): join bursts, per-user bursts,
+# per-channel rate baselines, delete/repost hashes and cross-guild templates.
+_JOINS: dict[int, list[float]] = {}
+_BURSTS: dict[tuple[int, int], list[float]] = {}
+_CHANNEL_TIMES: dict[tuple[int, int], list[float]] = {}
+_CHANNEL_BASELINES: dict[tuple[int, int], tuple[float, int]] = {}
+_CHANNEL_LAST_SIGNAL: dict[tuple[int, int], float] = {}
+_DELETED_REPOSTS: dict[tuple[int, int, str], float] = {}
+_TEMPLATES: dict[str, list[tuple[int, int, float]]] = {}
+_BEHAVIOUR_MAX = 5000
+_TEMPLATE_MAX = 2000
 
 
 def _is_public_ip(addr: str) -> bool:
@@ -110,6 +122,53 @@ def normalize_text(text: str, *, leet: bool = False) -> str:
     if leet:
         text = text.translate(_LEET)
     return text
+
+
+def urls_in_text(text: str) -> list[str]:
+    return _URL_RE.findall(text)
+
+
+def _content_hash(text: str) -> str:
+    normalized = " ".join(normalize_text(text).lower().split())
+    return hashlib.sha256(normalized.encode()).hexdigest()[:16]
+
+
+def _template_hash(text: str) -> str:
+    """Hash a message template while ignoring the actual URL payload."""
+    normalized = " ".join(normalize_text(text).lower().split())
+    normalized = _URL_RE.sub("<url>", normalized)
+    return hashlib.sha256(normalized.encode()).hexdigest()[:16]
+
+
+def record_member_join(guild_id: int, timestamp: float | None = None) -> None:
+    now = time.time() if timestamp is None else timestamp
+    joins = [ts for ts in _JOINS.get(guild_id, []) if now - ts <= 600]
+    joins.append(now)
+    _JOINS[guild_id] = joins[-100:]
+
+
+def record_deleted_message(message: discord.Message) -> None:
+    """Remember a deleted message so a quick repost can be flagged."""
+    if not message.guild or not message.content.strip():
+        return
+    key = (message.guild.id, message.author.id, _content_hash(message.content))
+    _DELETED_REPOSTS[key] = time.time()
+    if len(_DELETED_REPOSTS) > _BEHAVIOUR_MAX:
+        for old_key in sorted(_DELETED_REPOSTS, key=_DELETED_REPOSTS.get)[: _BEHAVIOUR_MAX // 10]:
+            _DELETED_REPOSTS.pop(old_key, None)
+
+
+def reset_signal_state() -> None:
+    """Clear behavioural state. Used by tests and manual diagnostics."""
+    _seen_users.clear()
+    _crosspost.clear()
+    _JOINS.clear()
+    _BURSTS.clear()
+    _CHANNEL_TIMES.clear()
+    _CHANNEL_BASELINES.clear()
+    _CHANNEL_LAST_SIGNAL.clear()
+    _DELETED_REPOSTS.clear()
+    _TEMPLATES.clear()
 
 
 def _ocr_cache_key(data: bytes) -> str:
@@ -208,6 +267,39 @@ def _prune_caches() -> None:
     # Cap crosspost
     while len(_crosspost) > _CROSSPOST_MAX:
         _crosspost.pop(next(iter(_crosspost)))
+    # Behavioural caches: drop expired or excess entries.
+    for guild_id, joins in list(_JOINS.items()):
+        fresh = [ts for ts in joins if now - ts <= 600]
+        if fresh:
+            _JOINS[guild_id] = fresh
+        else:
+            _JOINS.pop(guild_id, None)
+    for key, timestamps in list(_BURSTS.items()):
+        fresh = [ts for ts in timestamps if now - ts <= 60]
+        if fresh:
+            _BURSTS[key] = fresh
+        else:
+            _BURSTS.pop(key, None)
+    for key, timestamps in list(_CHANNEL_TIMES.items()):
+        fresh = [ts for ts in timestamps if now - ts <= 300]
+        if fresh:
+            _CHANNEL_TIMES[key] = fresh
+        else:
+            _CHANNEL_TIMES.pop(key, None)
+    for key, (baseline, samples) in list(_CHANNEL_BASELINES.items()):
+        if samples <= 0:
+            _CHANNEL_BASELINES.pop(key, None)
+    for key, ts in list(_DELETED_REPOSTS.items()):
+        if now - ts > 3600:
+            _DELETED_REPOSTS.pop(key, None)
+    for key, entries in list(_TEMPLATES.items()):
+        fresh = [(gid, uid, ts) for gid, uid, ts in entries if now - ts <= 86400]
+        if fresh:
+            _TEMPLATES[key] = fresh
+        else:
+            _TEMPLATES.pop(key, None)
+    while len(_TEMPLATES) > _TEMPLATE_MAX:
+        _TEMPLATES.pop(next(iter(_TEMPLATES)))
 
 
 class Detector:
@@ -710,10 +802,23 @@ class Detector:
 
     # ── User signals ──────────────────────────────────────────────────
 
-    def _compute_user_signals(self, message: discord.Message, gc: GuildConfig, has_urls: bool) -> list[tuple[str, int]]:
+    def _compute_user_signals(
+        self,
+        message: discord.Message,
+        gc: GuildConfig,
+        has_urls: bool,
+        *,
+        event: str = "create",
+    ) -> list[tuple[str, int]]:
         """Compute behavioural signals about the user/message for bonus score."""
         signals: list[tuple[str, int]] = []
         now = discord.utils.utcnow()
+        gid = message.guild.id if message.guild else 0
+        cid = message.channel.id if message.channel else 0
+        uid = message.author.id
+        first_seen = uid not in _seen_users
+        if first_seen:
+            _seen_users.add(uid)
 
         # Account age
         min_days = gc.get("signal_account_age_days", 30)
@@ -722,7 +827,7 @@ class Detector:
             age = (now - message.author.created_at).days
             if age < min_days:
                 signals.append((f"account_age_{age}d", score))
-                log.debug("Signal: account age %dd < %dd (+%d) uid=%d", age, min_days, score, message.author.id)
+                log.debug("Signal: account age %dd < %dd (+%d) uid=%d", age, min_days, score, uid)
 
         # Server join age
         min_days = gc.get("signal_join_age_days", 7)
@@ -731,44 +836,136 @@ class Detector:
             age = (now - message.author.joined_at).days
             if age < min_days:
                 signals.append((f"join_age_{age}d", score))
-                log.debug("Signal: join age %dd < %dd (+%d) uid=%d", age, min_days, score, message.author.id)
+                log.debug("Signal: join age %dd < %dd (+%d) uid=%d", age, min_days, score, uid)
 
-        # First interaction
+        # First interaction and first message shortly after joining.
         score = gc.get("signal_first_interaction_score", 10)
-        if score and message.author.id not in _seen_users:
-            _seen_users.add(message.author.id)
+        if score and first_seen:
             signals.append(("first_interaction", score))
-            log.debug("Signal: first interaction (+%d) uid=%d", score, message.author.id)
+            log.debug("Signal: first interaction (+%d) uid=%d", score, uid)
+
+        if event == "create" and first_seen and message.author.joined_at:
+            seconds = gc.get("signal_first_message_seconds", 60)
+            score = gc.get("signal_first_message_score", 8)
+            if score and seconds and (now - message.author.joined_at).total_seconds() <= seconds:
+                signals.append(("first_message_fast", score))
+                log.debug("Signal: first message within %ds (+%d) uid=%d", seconds, score, uid)
 
         # Image/URL-only (no author text)
         score = gc.get("signal_image_only_score", 10)
         if score and has_urls and not message.content.strip():
             signals.append(("image_only", score))
-            log.debug("Signal: image only (+%d) uid=%d", score, message.author.id)
+            log.debug("Signal: image only (+%d) uid=%d", score, uid)
 
         # Default avatar
         score = gc.get("signal_no_avatar_score", 5)
         if score and message.author.avatar is None:
             signals.append(("no_avatar", score))
-            log.debug("Signal: no avatar (+%d) uid=%d", score, message.author.id)
+            log.debug("Signal: no avatar (+%d) uid=%d", score, uid)
+
+        if event == "edit_added_url":
+            score = gc.get("signal_edit_link_score", 20)
+            if score:
+                signals.append(("edit_added_url", score))
+                log.debug("Signal: edit added URL (+%d) uid=%d", score, uid)
+
+        if event == "create":
+            ts = time.time()
+            # Message burst from one author.
+            burst_key = (gid, uid)
+            burst_window = gc.get("signal_burst_window", 10)
+            burst_count = gc.get("signal_burst_count", 5)
+            burst_score = gc.get("signal_burst_score", 12)
+            if burst_window and burst_count and burst_score:
+                entries = [t for t in _BURSTS.get(burst_key, []) if ts - t <= burst_window]
+                entries.append(ts)
+                _BURSTS[burst_key] = entries[-100:]
+                while len(_BURSTS) > _BEHAVIOUR_MAX:
+                    _BURSTS.pop(next(iter(_BURSTS)))
+                if len(entries) >= burst_count:
+                    signals.append((f"burst_{len(entries)}msg", burst_score))
+                    log.debug("Signal: burst %d messages (+%d) uid=%d", len(entries), burst_score, uid)
+
+            # Per-channel rate compared with a slow EWMA baseline.
+            channel_key = (gid, cid)
+            channel_window = gc.get("signal_channel_burst_window", 60)
+            min_count = gc.get("signal_channel_burst_min_count", 8)
+            multiplier = float(gc.get("signal_channel_burst_multiplier", 3.0))
+            channel_score = gc.get("signal_channel_burst_score", 10)
+            if channel_window and min_count and channel_score:
+                entries = [t for t in _CHANNEL_TIMES.get(channel_key, []) if ts - t <= channel_window]
+                entries.append(ts)
+                _CHANNEL_TIMES[channel_key] = entries[-500:]
+                current = len(entries)
+                baseline, samples = _CHANNEL_BASELINES.get(channel_key, (0.0, 0))
+                if (
+                    samples >= 20
+                    and current >= min_count
+                    and current >= baseline * multiplier
+                    and ts - _CHANNEL_LAST_SIGNAL.get(channel_key, 0) >= channel_window
+                ):
+                    signals.append((f"channel_burst_{current}msg", channel_score))
+                    _CHANNEL_LAST_SIGNAL[channel_key] = ts
+                    log.debug("Signal: channel burst %d messages (+%d) channel=%d", current, channel_score, cid)
+                _CHANNEL_BASELINES[channel_key] = (baseline * 0.98 + current * 0.02, samples + 1)
+
+            # Join burst, only for members who joined recently.
+            if message.author.joined_at and (now - message.author.joined_at).total_seconds() <= 600:
+                join_window = gc.get("signal_join_burst_window", 60)
+                threshold = gc.get("signal_join_burst_threshold", 5)
+                join_score = gc.get("signal_join_burst_score", 12)
+                if join_window and threshold and join_score:
+                    joins = [t for t in _JOINS.get(gid, []) if ts - t <= join_window]
+                    if len(joins) >= threshold:
+                        signals.append((f"join_burst_{len(joins)}", join_score))
+                        log.debug("Signal: join burst %d (+%d) guild=%d", len(joins), join_score, gid)
+
+            # Same template in another guild, ignoring the URL payload.
+            text = message.content.strip()
+            min_length = gc.get("signal_template_reuse_min_length", 40)
+            template_score = gc.get("signal_template_reuse_score", 25)
+            template_window = gc.get("signal_template_reuse_window", 86400)
+            if (has_urls or urls_in_text(text)) and template_score and len(text) >= min_length:
+                template_key = _template_hash(text)
+                entries = [
+                    (other_gid, other_uid, seen_at)
+                    for other_gid, other_uid, seen_at in _TEMPLATES.get(template_key, [])
+                    if ts - seen_at <= template_window
+                ]
+                other_guilds = {other_gid for other_gid, _, _ in entries if other_gid != gid}
+                if other_guilds:
+                    signals.append((f"template_reuse_{len(other_guilds)}g", template_score))
+                    log.debug("Signal: template reuse in %d other guild(s) (+%d)", len(other_guilds), template_score)
+                entries.append((gid, uid, ts))
+                _TEMPLATES[template_key] = entries[-20:]
+                while len(_TEMPLATES) > _TEMPLATE_MAX:
+                    _TEMPLATES.pop(next(iter(_TEMPLATES)))
+
+            # Deleted then reposted quickly.
+            repost_key = (gid, uid, _content_hash(text)) if text else None
+            repost_window = gc.get("signal_delete_repost_window", 300)
+            repost_score = gc.get("signal_delete_repost_score", 15)
+            if repost_key and repost_score and repost_window:
+                deleted_at = _DELETED_REPOSTS.pop(repost_key, None)
+                if deleted_at and ts - deleted_at <= repost_window:
+                    signals.append(("delete_repost", repost_score))
+                    log.debug("Signal: deleted then reposted (+%d) uid=%d", repost_score, uid)
 
         # Cross-posting detection
         score_pp = gc.get("signal_crosspost_score", 20)
         window = gc.get("signal_crosspost_window", 300)
         min_ch = gc.get("signal_crosspost_min_channels", 2)
         if score_pp and window and message.content.strip():
-            h = hashlib.sha256(message.content.strip().lower().encode()).hexdigest()[:16]
-            gid = message.guild.id if message.guild else 0
-            key = f"{gid}:{message.author.id}:{h}"
+            h = _content_hash(message.content)
+            key = f"{gid}:{uid}:{h}"
             ts = time.time()
             entries = _crosspost.setdefault(key, [])
-            # Prune old
-            entries[:] = [(cid, t) for cid, t in entries if ts - t < window]
-            entries.append((message.channel.id, ts))
-            unique = len({cid for cid, _ in entries})
+            entries[:] = [(entry_cid, seen_at) for entry_cid, seen_at in entries if ts - seen_at < window]
+            entries.append((cid, ts))
+            unique = len({entry_cid for entry_cid, _ in entries})
             if unique >= min_ch:
                 signals.append((f"crosspost_{unique}ch", score_pp))
-                log.debug("Signal: crosspost %d channels (+%d) uid=%d", unique, score_pp, message.author.id)
+                log.debug("Signal: crosspost %d channels (+%d) uid=%d", unique, score_pp, uid)
 
         return signals
 
@@ -831,9 +1028,22 @@ class Detector:
 
     # ── Main analysis ────────────────────────────────────────────────
 
-    async def analyze_message(self, message: discord.Message, gc: GuildConfig) -> dict:
+    async def analyze_message(self, message: discord.Message, gc: GuildConfig, *, event: str = "create") -> dict:
         """Score message against guild keywords + OCR + banned image check."""
-        result = {"is_scam": False, "score": 0, "reason": "", "details": "", "ocr_text": "", "qr_text": "", "images": [], "factors": [], "image_flag": None}
+        result = {
+            "is_scam": False,
+            "score": 0,
+            "reason": "",
+            "details": "",
+            "ocr_text": "",
+            "qr_text": "",
+            "images": [],
+            "factors": [],
+            "signal_breakdown": {},
+            "image_flag": None,
+        }
+        factors: list[tuple[str, int]] = []
+        details: list[str] = []
 
         all_text = (message.content.strip() + "\n") if message.content.strip() else ""
         urls = await self._get_image_urls(message, gc)
@@ -881,23 +1091,22 @@ class Detector:
                 match = banned_results[0]
                 result["image_flag"] = {"banned": match}
                 banned_score = int(gc.get("banned_images_score", 50))
-                result["score"] += banned_score
-                result.setdefault("factors", []).append(
-                    f"banned_image ({match['matched']}, {match['similarity']}%)"
-                )
+                factors.append(("banned_image", banned_score))
+                details.append(f"banned_image ({match['matched']}, {match['similarity']}%) (+{banned_score})")
                 log.warning("Banned image msg=%d matched=%s sim=%s", message.id, match["matched"], match["similarity"])
 
         attachment_factors = await self._check_attachments(message, gc)
         all_text = all_text.strip()
-        if not all_text and not attachment_factors:
+        if not all_text and not attachment_factors and not factors:
             return result
+
+        factors.extend(attachment_factors)
+        details.extend(f"{n} (+{s})" for n, s in attachment_factors)
 
         # Keyword matching (case-insensitive substring, de-obfuscated)
         normalized_text = normalize_text(all_text)
         all_lower = normalized_text.lower()
         leet_lower = all_lower.translate(_LEET)
-        factors: list[tuple[str, int]] = list(attachment_factors)
-        details: list[str] = [f"{n} (+{s})" for n, s in attachment_factors]
         matched = 0
 
         compiled = gc.get_compiled_keywords()
@@ -923,7 +1132,7 @@ class Detector:
             details.append(f"no_text (+{bonus})")
 
         # User behavioural signals
-        user_signals = self._compute_user_signals(message, gc, bool(urls))
+        user_signals = self._compute_user_signals(message, gc, bool(urls), event=event)
         for name, s in user_signals:
             factors.append((name, s))
             details.append(f"{name} (+{s})")
@@ -941,9 +1150,13 @@ class Detector:
                 factors.append(("ai_verdict", ai_bonus))
                 details.append(f"ai_verdict (+{ai_bonus})")
 
-        total = result["score"] + sum(w for _, w in factors)
+        breakdown = score_factors(factors, gc)
+        total = breakdown.total
         result["score"] = total
-        result["factors"].extend(f"{n} ({p})" for n, p in factors)
+        result["signal_breakdown"] = breakdown.as_dict()
+        result["factors"].extend(f"{n} (+{p})" for n, p in factors)
+        result["factors"].extend(breakdown.summary_lines())
+        details.extend(breakdown.summary_lines())
 
         score_alert = gc.get("score_alert", 50)
         score_warn = gc.get("score_warn", 30)

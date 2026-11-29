@@ -15,7 +15,7 @@ from core.config import get_guild_config
 from core.i18n import t
 from core.quarantine import restore_quarantine
 from core.stats import get_stats
-from cogs._detection import Detector
+from cogs._detection import Detector, record_deleted_message, record_member_join, urls_in_text
 from cogs._actions import execute_actions, _build_alert_embed
 from cogs._feedback import FeedbackView
 
@@ -175,6 +175,7 @@ class Monitor(commands.Cog, name="Monitor"):
     async def on_member_join(self, member: discord.Member) -> None:
         if member.bot:
             return
+        record_member_join(member.guild.id)
         gc = get_guild_config(member.guild.id)
         if not gc.get("raid_mode_enabled", False):
             return
@@ -246,12 +247,20 @@ class Monitor(commands.Cog, name="Monitor"):
             return
         if before.content == after.content and [a.url for a in before.attachments] == [a.url for a in after.attachments]:
             return
+        added_urls = set(urls_in_text(after.content)) - set(urls_in_text(before.content))
+        event = "edit_added_url" if added_urls else "edit"
         try:
-            await self._on_message_inner(after)
+            await self._on_message_inner(after, event=event)
         except Exception:
             log.exception("Unhandled error in on_message_edit msg %d", after.id)
 
-    async def _on_message_inner(self, message: discord.Message) -> None:
+    @commands.Cog.listener()
+    async def on_message_delete(self, message: discord.Message) -> None:
+        if message.author.bot or not message.guild:
+            return
+        record_deleted_message(message)
+
+    async def _on_message_inner(self, message: discord.Message, *, event: str = "create") -> None:
         if message.author.bot or not message.guild:
             return
 
@@ -269,10 +278,10 @@ class Monitor(commands.Cog, name="Monitor"):
         is_honeypot = cid in gc.get("honeypot_channel_ids", [])
         min_len = gc.get("message_min_length", 15)
         urls = await self.detector._get_image_urls(message, gc)
-        if not is_honeypot and not urls and len(message.content.strip()) < min_len:
+        if not is_honeypot and not urls and len(message.content.strip()) < min_len and event != "edit_added_url":
             return
 
-        result = await self.detector.analyze_message(message, gc)
+        result = await self.detector.analyze_message(message, gc, event=event)
         if is_honeypot:
             result["score"] = max(result["score"], int(gc.get("honeypot_score", 100)))
             result["is_scam"] = True
@@ -431,7 +440,7 @@ class Monitor(commands.Cog, name="Monitor"):
             _reported.popitem(last=False)
 
         bonus = gc.get("report_score_bonus", 25)
-        result = await self.detector.analyze_message(message, gc)
+        result = await self.detector.analyze_message(message, gc, event="report")
         result["score"] += bonus
         result["factors"].append(f"Report +{bonus}")
         if result["score"] >= gc.get("score_alert", 50):

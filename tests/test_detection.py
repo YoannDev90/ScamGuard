@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import datetime as dt
 import io
 
 import pytest
 
-from cogs._detection import Detector, normalize_text
+from cogs._detection import (
+    Detector,
+    normalize_text,
+    record_deleted_message,
+    record_member_join,
+    reset_signal_state,
+)
 
 
 class GuildConfigStub:
@@ -143,3 +150,192 @@ async def test_download_streams_and_enforces_the_size_cap() -> None:
 
     detector._session = SessionStub(ResponseStub([b"x"], {"Content-Length": "6"}))
     assert await detector._download("https://example.com/a.png", max_size=5) is None
+
+
+@pytest.fixture(autouse=True)
+def clear_signal_state():
+    reset_signal_state()
+    yield
+    reset_signal_state()
+
+
+class AuthorStub:
+    def __init__(self, uid: int, *, account_age_days: int = 365, join_age_seconds: int = 86400) -> None:
+        self.id = uid
+        self.avatar = None
+        self.created_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=account_age_days)
+        self.joined_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=join_age_seconds)
+
+
+class SignalGuildStub:
+    def __init__(self, gid: int) -> None:
+        self.id = gid
+
+
+class SignalChannelStub:
+    def __init__(self, cid: int) -> None:
+        self.id = cid
+
+
+class SignalMessageStub:
+    def __init__(self, *, uid: int = 1, gid: int = 1, cid: int = 1, content: str = "hello", **author) -> None:
+        self.id = 1
+        self.content = content
+        self.guild = SignalGuildStub(gid)
+        self.channel = SignalChannelStub(cid)
+        self.author = AuthorStub(uid, **author)
+        self.attachments = []
+
+
+def _quiet_gc(**values):
+    defaults = dict(
+        signal_account_age_days=0,
+        signal_join_age_days=0,
+        signal_first_interaction_score=0,
+        signal_image_only_score=0,
+        signal_no_avatar_score=0,
+        signal_crosspost_score=0,
+        signal_burst_score=0,
+        signal_channel_burst_score=0,
+        signal_join_burst_score=0,
+        signal_template_reuse_score=0,
+        signal_delete_repost_score=0,
+        signal_edit_link_score=0,
+    )
+    defaults.update(values)
+    return GuildConfigStub(**defaults)
+
+
+def test_first_message_shortly_after_join_is_a_signal() -> None:
+    detector = Detector.__new__(Detector)
+    message = SignalMessageStub(join_age_seconds=30)
+    gc = _quiet_gc(
+        signal_first_interaction_score=10,
+        signal_first_message_seconds=60,
+        signal_first_message_score=8,
+    )
+
+    signals = dict(detector._compute_user_signals(message, gc, False))
+
+    assert signals["first_interaction"] == 10
+    assert signals["first_message_fast"] == 8
+
+
+def test_message_burst_is_detected_after_the_threshold() -> None:
+    detector = Detector.__new__(Detector)
+    message = SignalMessageStub()
+    gc = _quiet_gc(signal_burst_window=10, signal_burst_count=3, signal_burst_score=12)
+
+    results = [dict(detector._compute_user_signals(message, gc, False)) for _ in range(3)]
+
+    assert all("burst_3msg" not in result for result in results[:2])
+    assert results[2]["burst_3msg"] == 12
+
+
+def test_deleted_message_reposted_quickly_is_a_signal() -> None:
+    detector = Detector.__new__(Detector)
+    message = SignalMessageStub(content="buy my crypto now https://evil.example")
+    record_deleted_message(message)
+    gc = _quiet_gc(signal_delete_repost_window=300, signal_delete_repost_score=15)
+
+    signals = dict(detector._compute_user_signals(message, gc, False))
+
+    assert signals["delete_repost"] == 15
+
+
+def test_join_burst_is_a_signal_for_recent_members() -> None:
+    detector = Detector.__new__(Detector)
+    for _ in range(5):
+        record_member_join(7)
+    message = SignalMessageStub(gid=7, join_age_seconds=30)
+    gc = _quiet_gc(signal_join_burst_window=60, signal_join_burst_threshold=5, signal_join_burst_score=12)
+
+    signals = dict(detector._compute_user_signals(message, gc, False))
+
+    assert signals["join_burst_5"] == 12
+
+
+def test_cross_guild_template_reuse_ignores_the_url_payload() -> None:
+    detector = Detector.__new__(Detector)
+    gc = _quiet_gc(
+        signal_template_reuse_min_length=20,
+        signal_template_reuse_score=25,
+        signal_template_reuse_window=86400,
+    )
+    first = SignalMessageStub(gid=1, uid=10, content="Hello friend, claim your reward at https://one.example")
+    second = SignalMessageStub(gid=2, uid=20, content="Hello friend, claim your reward at https://two.example")
+
+    assert "template_reuse_1g" not in dict(detector._compute_user_signals(first, gc, True))
+    assert dict(detector._compute_user_signals(second, gc, True))["template_reuse_1g"] == 25
+
+
+def test_edit_that_adds_a_url_is_a_signal() -> None:
+    detector = Detector.__new__(Detector)
+    message = SignalMessageStub(content="now with a link")
+    gc = _quiet_gc(signal_edit_link_score=20)
+
+    signals = dict(detector._compute_user_signals(message, gc, False, event="edit_added_url"))
+
+    assert signals["edit_added_url"] == 20
+
+
+def test_channel_rate_anomaly_is_detected_after_warmup(monkeypatch) -> None:
+    detector = Detector.__new__(Detector)
+    message = SignalMessageStub(cid=99)
+    gc = _quiet_gc(
+        signal_channel_burst_window=60,
+        signal_channel_burst_min_count=8,
+        signal_channel_burst_multiplier=3.0,
+        signal_channel_burst_score=10,
+    )
+    clock = [0.0]
+    monkeypatch.setattr("cogs._detection.time.time", lambda: clock[0])
+
+    for step in range(20):
+        clock[0] = step * 120
+        detector._compute_user_signals(message, gc, False)
+
+    results = []
+    for step in range(8):
+        clock[0] = 2400 + step
+        results.append(dict(detector._compute_user_signals(message, gc, False)))
+
+    assert "channel_burst_8msg" in results[-1]
+
+
+async def test_analyze_message_applies_family_caps() -> None:
+    detector = Detector.__new__(Detector)
+
+    async def no_images(_message, _gc):
+        return []
+
+    async def no_attachments(_message, _gc):
+        return []
+
+    async def no_urls(_message, _gc, _extra=""):
+        return []
+
+    async def no_ai(_text, _gc):
+        return None
+
+    detector._get_image_urls = no_images
+    detector._check_attachments = no_attachments
+    detector._check_urls = no_urls
+    detector._ai_check = no_ai
+
+    gc = _quiet_gc(
+        signal_account_age_days=30,
+        signal_account_age_score=15,
+        signal_join_age_days=7,
+        signal_join_age_score=15,
+        signal_first_interaction_score=10,
+    )
+    gc.get_compiled_keywords = lambda: [("seed phrase", 50, "")]
+    message = SignalMessageStub(content="seed phrase please", account_age_days=1, join_age_seconds=60)
+
+    result = await detector.analyze_message(message, gc, event="manual")
+
+    assert result["score"] == 70
+    families = {family["family"]: family for family in result["signal_breakdown"]["families"]}
+    assert families["identity"]["score"] == 25
+    assert families["content"]["score"] == 45

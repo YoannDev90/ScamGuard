@@ -71,7 +71,7 @@ class Core(commands.Cog, name="Core"):
             return
 
         gc = get_guild_config(interaction.guild_id)
-        result = await monitor.detector.analyze_message(msg, gc)
+        result = await monitor.detector.analyze_message(msg, gc, event="manual")
         score = result["score"]
         is_scam = result["is_scam"]
 
@@ -159,7 +159,7 @@ class Core(commands.Cog, name="Core"):
                 continue
 
             try:
-                result = await monitor.detector.analyze_message(msg, gc)
+                result = await monitor.detector.analyze_message(msg, gc, event="manual")
                 scanned += 1
                 if result.get("image_flag"):
                     banned_count += 1
