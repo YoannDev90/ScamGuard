@@ -147,12 +147,19 @@ class Monitor(commands.Cog, name="Monitor"):
         if ignored_roles:
             return
 
+        is_honeypot = cid in gc.get("honeypot_channel_ids", [])
         min_len = gc.get("message_min_length", 15)
         urls = await self.detector._get_image_urls(message, gc)
-        if not urls and len(message.content.strip()) < min_len:
+        if not is_honeypot and not urls and len(message.content.strip()) < min_len:
             return
 
         result = await self.detector.analyze_message(message, gc)
+        if is_honeypot:
+            result["score"] = max(result["score"], int(gc.get("honeypot_score", 100)))
+            result["is_scam"] = True
+            result["factors"].append(t(gc, "honeypot.triggered"))
+            result["reason"] = f"Score {result['score']} (honeypot)"
+            log.warning("Honeypot message msg=%d author=%d guild=%d", message.id, uid, gid)
         is_scam = result["is_scam"] or bool(result.get("image_flag"))
         is_sus = not is_scam and result["score"] >= gc.get("score_warn", 30)
 
