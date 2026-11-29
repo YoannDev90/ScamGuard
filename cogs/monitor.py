@@ -8,6 +8,7 @@ import time
 from collections import OrderedDict
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 from core.config import get_guild_config
 from core.i18n import t
@@ -351,29 +352,68 @@ class Monitor(commands.Cog, name="Monitor"):
         # Report system — re-analyze with bonus score
         if not is_report:
             return
-        if msg.id in _reported:
-            return
-        _reported[msg.id] = None
+        try:
+            await self._handle_report(msg, gc, can_moderate=self._can_moderate(payload))
+        except Exception:
+            log.debug("Report analysis failed for msg=%d", msg.id)
+
+    async def _handle_report(self, message: discord.Message, gc, *, can_moderate: bool) -> dict | None:
+        if message.id in _reported:
+            return None
+        _reported[message.id] = None
         while len(_reported) > _REPORTED_MAX:
             _reported.popitem(last=False)
 
         bonus = gc.get("report_score_bonus", 25)
-        try:
-            result = await self.detector.analyze_message(msg, gc)
-            result["score"] += bonus
-            result["factors"].append(f"Report +{bonus}")
-            if result["score"] >= gc.get("score_alert", 50):
-                result["is_scam"] = True
-                if self._can_moderate(payload):
-                    await execute_actions("scam", msg, result)
-                else:
-                    log.info("Report by non-moderator %d: actions skipped msg=%d", payload.user_id, msg.id)
-                await self._send_alert(msg, result, gc)
+        result = await self.detector.analyze_message(message, gc)
+        result["score"] += bonus
+        result["factors"].append(f"Report +{bonus}")
+        if result["score"] >= gc.get("score_alert", 50):
+            result["is_scam"] = True
+            if can_moderate:
+                await execute_actions("scam", message, result)
             else:
-                log.info("Report: msg=%d score=%d (under threshold)", msg.id, result["score"])
+                log.info("Report by non-moderator: actions skipped msg=%d", message.id)
+            await self._send_alert(message, result, gc)
+        else:
+            log.info("Report: msg=%d score=%d (under threshold)", message.id, result["score"])
+        return result
+
+    async def handle_context_report(self, interaction: discord.Interaction, message: discord.Message) -> None:
+        if not message.guild or message.author.bot:
+            await interaction.response.send_message("Cannot report this message.", ephemeral=True)
+            return
+        gc = get_guild_config(message.guild.id)
+        if not gc.get("enable_report", True):
+            await interaction.response.send_message("Reporting is disabled.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        perms = interaction.user.guild_permissions
+        can_moderate = perms.manage_messages or perms.manage_guild
+        try:
+            result = await self._handle_report(message, gc, can_moderate=can_moderate)
         except Exception:
-            log.debug("Report analysis failed for msg=%d", msg.id)
+            log.debug("Context report failed for msg=%d", message.id)
+            await interaction.followup.send("Report failed.", ephemeral=True)
+            return
+        if result is None:
+            text = "This message was already reported."
+        elif result["score"] >= gc.get("score_alert", 50):
+            text = "Report sent to moderators."
+        else:
+            text = "Report received; score below alert threshold."
+        await interaction.followup.send(text, ephemeral=True)
+
+
+@app_commands.context_menu(name="Signaler")
+async def report_context(interaction: discord.Interaction, message: discord.Message) -> None:
+    cog = interaction.client.get_cog("Monitor")
+    if cog is None:
+        await interaction.response.send_message("Monitor unavailable.", ephemeral=True)
+        return
+    await cog.handle_context_report(interaction, message)
 
 
 async def setup(bot: commands.Bot) -> None:
+    bot.tree.add_command(report_context, override=True)
     await bot.add_cog(Monitor(bot))
