@@ -146,6 +146,7 @@ class Detector:
         self._ocr = None
         self._session: aiohttp.ClientSession | None = None
         self._ocr_sem = asyncio.Semaphore(4)
+        self._banned_hashes_cache: dict[str, list] = {}
 
     @property
     def session(self) -> aiohttp.ClientSession:
@@ -205,15 +206,14 @@ class Detector:
     # ── Banned image hashes (phash) ──────────────────────────────────
 
     def invalidate_banned_cache(self) -> None:
-        self._banned_hashes_cache = None
+        self._banned_hashes_cache.clear()
 
     def _banned_hashes(self, gc: GuildConfig):
-        attr = "_banned_hashes_cache"
-        cached = getattr(self, attr, None)
+        banned_dir = str(gc.get("banned_images_dir", "banned_images"))
+        cached = self._banned_hashes_cache.get(banned_dir)
         if cached is not None:
             return cached
         hashes: list = []
-        banned_dir = gc.get("banned_images_dir", "banned_images")
         p = Path(banned_dir)
         if p.is_dir():
             try:
@@ -230,7 +230,7 @@ class Detector:
             except Exception as exc:
                 log.warning("Failed to load banned images: %s", exc)
         log.debug("Loaded %d banned hashes from %s", len(hashes), banned_dir)
-        setattr(self, attr, hashes)
+        self._banned_hashes_cache[banned_dir] = hashes
         return hashes
 
     async def check_banned_image(self, image_bytes: bytes, gc: GuildConfig) -> Optional[dict]:
