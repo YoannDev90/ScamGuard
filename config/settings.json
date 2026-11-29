@@ -40,11 +40,6 @@
   "report_emoji": "👮",
   "report_score_bonus": 25,
   "enable_report": true,
-  "actions": {
-    "scam": [{"type": "delete"}, {"type": "ban"}],
-    "suspicious": [],
-    "banned_image": []
-  },
   "debug_mode": true,
   "logging_level": "DEBUG",
 

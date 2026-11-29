@@ -107,30 +107,7 @@ class ConfigManager:
         self.load()
 
     def set_setting(self, key: str, value) -> None:
-        if key == "actions":
-            return
         self.settings[key] = value
-        self._save_json(self._dir / "settings.json", self.settings)
-
-    def get_actions(self, trigger: str) -> list:
-        return self.settings.get("actions", {}).get(trigger, [])
-
-    def add_action(self, trigger: str, action: dict) -> None:
-        actions = self.settings.setdefault("actions", {})
-        actions.setdefault(trigger, []).append(action)
-        self._save_json(self._dir / "settings.json", self.settings)
-
-    def remove_action(self, trigger: str, index: int) -> bool:
-        actions = self.settings.get("actions", {}).get(trigger, [])
-        if 0 <= index < len(actions):
-            actions.pop(index)
-            self._save_json(self._dir / "settings.json", self.settings)
-            return True
-        return False
-
-    def clear_actions(self, trigger: str) -> None:
-        actions = self.settings.setdefault("actions", {})
-        actions[trigger] = []
         self._save_json(self._dir / "settings.json", self.settings)
 
     def add_keyword(self, word: str, weight: int, desc: str = "") -> bool:
