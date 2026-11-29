@@ -4,11 +4,13 @@ Discord bot for crypto scam detection using **OCR**, **weighted keywords**, **us
 
 ## Quick Features
 
-- Keyword matching (case-insensitive, weighted)
+- Keyword matching (case-insensitive, weighted, de-obfuscated: spaced letters, homoglyphs, zero-width, leetspeak)
 - OCR text extraction from images (easyocr)
+- QR code decoding from images, with URL checks on the payload
 - Perceptual hash matching against banned images
 - User signals: account age, join age, first interaction, cross-posting, avatar, image-only
 - URL checks: shorteners, suspect TLDs, IP-based, domain age (whois), whitelist
+- Discord invite checks: new guilds and small member counts
 - AI second opinion via litellm (optional, disabled by default)
 - Retroactive message scan (`/config scan`)
 - Detection statistics (`/config stats`)
@@ -59,6 +61,7 @@ Complete configuration reference → **[CONFIG.md](CONFIG.md)**
 | `discord.py` | Bot framework |
 | `easyocr` | Image OCR |
 | `Pillow` + `imagehash` | Perceptual hashing |
+| `opencv-python-headless` | QR code decoding |
 | `aiohttp` | HTTP downloads |
 | `whois` | Domain age lookup |
 | `litellm` | AI routing (optional) |

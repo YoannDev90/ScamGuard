@@ -44,6 +44,8 @@ You can modify `config/settings.json` directly or use `/config set <key> <value>
 | `image_download_timeout` | `30` | Image download timeout (seconds) |
 | `supported_extensions` | `[".png",".jpg",".gif",...]` | Image extensions to check |
 | `image_url_regex` | regex | Regex to find image URLs in message text |
+| `qr_enabled` | `true` | Decode QR codes found in images |
+| `qr_score` | `5` | Score added when an image contains a QR code |
 
 ### Banned Images
 
@@ -109,6 +111,12 @@ You can modify `config/settings.json` directly or use `/config set <key> <value>
 | `url_ip_score` | `20` | IP-based domain bonus |
 | `url_suspect_tld_score` | `10` | Suspect TLD bonus |
 | `url_max_score` | `50` | Max total from URL checks |
+| `invite_check_enabled` | `true` | Analyze Discord invite links (they bypass `trusted_domains`) |
+| `invite_new_server_days` | `30` | Guild age threshold for invites |
+| `invite_new_server_score` | `20` | New guild invite bonus |
+| `invite_small_server_members` | `50` | Member count threshold for invites |
+| `invite_small_server_score` | `10` | Small guild invite bonus |
+| `invite_max_score` | `30` | Max total from invite checks |
 
 ### AI
 
@@ -302,6 +310,8 @@ If `delete` is in the action list and the bot has `manage_messages` permission, 
 
 Total score = keyword matches + OCR text bonus + user signals + URL reputation + AI verdict.
 
+Before keyword matching, text is normalized: NFKC, invisible control characters removed, common Cyrillic/Greek lookalikes mapped to Latin, spaced or dotted letters rejoined, and a leetspeak variant is also tested.
+
 | Source | Typical range |
 |--------|---------------|
 | Keyword match | 5–50 per match |
@@ -316,6 +326,8 @@ Total score = keyword matches + OCR text bonus + user signals + URL reputation +
 | IP-based domain | +20 |
 | Suspect TLD | +10 |
 | New domain | +25 |
+| New/small Discord invite | up to +30 |
+| QR code in image | +5 |
 | AI verdict | +30 (if enabled and flagged) |
 
 ---
