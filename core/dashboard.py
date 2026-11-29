@@ -11,9 +11,11 @@ import time
 from collections import deque
 from pathlib import Path
 
+import discord
 from aiohttp import web
-from core.cases import get_case, list_cases
+from core.cases import add_audit, get_case, list_audit, list_cases, set_status
 from core.config import get_guild_config
+from core.quarantine import restore_quarantine
 from core.stats import get_stats
 
 log = logging.getLogger("core.dashboard")
@@ -142,6 +144,7 @@ class DashboardServer:
                 ("Dashboard", f"/{q}", "dashboard"),
                 ("Cases", f"/cases{q}", "cases"),
                 ("Settings", f"/settings{q}", "settings"),
+                ("Audit", f"/audit{q}", "audit"),
                 ("Logs", f"/logs{q}", "logs"),
             ):
                 cls = ' class="active"' if key == active else ""
@@ -262,7 +265,7 @@ class DashboardServer:
         if guild is None:
             return web.HTTPFound("/")
         status = request.query.get("status") or None
-        if status not in (None, "open", "confirmed", "false_positive", "closed"):
+        if status not in (None, "open", "confirmed", "false_positive", "released", "closed"):
             status = None
         cases = list_cases(guild.id, status, 50)
         options = "".join(
@@ -272,6 +275,7 @@ class DashboardServer:
                 ("open", "Open"),
                 ("confirmed", "Confirmed"),
                 ("false_positive", "False positive"),
+                ("released", "Released"),
                 ("closed", "Closed"),
             )
         )
@@ -284,7 +288,8 @@ class DashboardServer:
         return self._html(self._layout("Cases — ScamGuard", body, guilds=list(self.bot.guilds), current=guild, active="cases"))
 
     async def _case_detail(self, request: web.Request) -> web.Response:
-        if not self._session(request):
+        session = self._session(request)
+        if not session:
             return web.HTTPFound("/login")
         guild = self._select_guild(request)
         if guild is None:
@@ -308,11 +313,82 @@ class DashboardServer:
         )
         rows = "".join(f"<tr><th>{_esc(k)}</th><td>{_esc(v)}</td></tr>" for k, v in fields)
         notes = f"<h2>Notes</h2><pre>{_esc(record['notes'])}</pre>" if record.get("notes") else ""
+        csrf = session["csrf"]
+        actions = (
+            f'<form method="post" action="/cases/{record["id"]}/release?guild_id={guild.id}">'
+            f'<input type="hidden" name="csrf" value="{csrf}"><button>Release quarantine</button></form>'
+            f'<form method="post" action="/cases/{record["id"]}/reopen?guild_id={guild.id}">'
+            f'<input type="hidden" name="csrf" value="{csrf}"><button>Reopen case</button></form>'
+        )
         body = (
             f"<h1>Case #{record['id']}</h1><table class=\"kv\">{rows}</table>{notes}"
+            f"{actions}"
             f'<p><a href="/cases?guild_id={guild.id}">Back to cases</a></p>'
         )
         return self._html(self._layout(f"Case #{record['id']} — ScamGuard", body, guilds=list(self.bot.guilds), current=guild, active="cases"))
+
+    async def _case_action(self, request: web.Request) -> web.Response:
+        session = self._session(request)
+        if not session:
+            return web.HTTPFound("/login")
+        guild = self._select_guild(request)
+        if guild is None:
+            return web.HTTPFound("/")
+        data = await request.post()
+        if not hmac.compare_digest(str(data.get("csrf", "")), session["csrf"]):
+            return web.Response(text="Invalid CSRF token", status=403)
+        try:
+            case_id = int(request.match_info["case_id"])
+        except ValueError:
+            raise web.HTTPNotFound()
+        record = get_case(case_id)
+        if not record or record["guild_id"] != guild.id:
+            raise web.HTTPNotFound()
+        action = request.match_info["action"]
+        if action == "release":
+            member = guild.get_member(record["user_id"])
+            if member is None:
+                try:
+                    member = await guild.fetch_member(record["user_id"])
+                except discord.HTTPException:
+                    member = None
+            if member is None:
+                return web.Response(text="Member not found", status=404)
+            restored = await restore_quarantine(
+                guild,
+                member,
+                reason="ScamGuard dashboard release",
+                gc=get_guild_config(guild.id),
+            )
+            if not restored:
+                return web.Response(text="No active quarantine", status=409)
+            set_status(case_id, "released")
+            add_audit(guild.id, "dashboard", "case.release", f"case #{case_id}")
+        elif action == "reopen":
+            set_status(case_id, "open")
+            add_audit(guild.id, "dashboard", "case.reopen", f"case #{case_id}")
+        else:
+            raise web.HTTPNotFound()
+        return web.HTTPFound(f"/cases/{case_id}?guild_id={guild.id}")
+
+    async def _audit(self, request: web.Request) -> web.Response:
+        if not self._session(request):
+            return web.HTTPFound("/login")
+        guild = self._select_guild(request)
+        if guild is None:
+            return web.HTTPFound("/")
+        rows = "".join(
+            f'<tr><td>{time.strftime("%Y-%m-%d %H:%M", time.localtime(row["created_at"]))}</td>'
+            f"<td>{_esc(row['actor'])}</td><td>{_esc(row['action'])}</td>"
+            f"<td>{_esc(row['details'])}</td></tr>"
+            for row in list_audit(guild.id)
+        )
+        table = (
+            "<table><thead><tr><th>Date</th><th>Actor</th><th>Action</th><th>Details</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table>"
+            if rows else "<p>No audit entries.</p>"
+        )
+        return self._html(self._layout("Audit — ScamGuard", f"<h1>Audit log</h1>{table}", guilds=list(self.bot.guilds), current=guild, active="audit"))
 
     async def _logs(self, request: web.Request) -> web.Response:
         if not self._session(request):
@@ -430,9 +506,13 @@ class DashboardServer:
             "ui_language": "en" if data.get("ui_language") == "en" else "fr",
             "honeypot_channel_ids": honeypots,
         }
+        changed = []
         for key, value in updates.items():
             if gc.get(key) != value:
                 gc.set(key, value)
+                changed.append(key)
+        if changed:
+            add_audit(guild.id, "dashboard", "settings.update", ", ".join(changed))
         return web.HTTPFound(f"/settings?guild_id={guild.id}&saved=1")
 
     async def _api_stats(self, request: web.Request) -> web.Response:
@@ -450,7 +530,7 @@ class DashboardServer:
         if guild is None:
             return web.json_response({"error": "no guild"}, status=404)
         status = request.query.get("status") or None
-        if status not in (None, "open", "confirmed", "false_positive", "closed"):
+        if status not in (None, "open", "confirmed", "false_positive", "released", "closed"):
             status = None
         try:
             limit = int(request.query.get("limit", "50"))
@@ -486,6 +566,8 @@ class DashboardServer:
         app.router.add_get("/", self._index)
         app.router.add_get("/cases", self._cases)
         app.router.add_get("/cases/{case_id}", self._case_detail)
+        app.router.add_post("/cases/{case_id}/{action}", self._case_action)
+        app.router.add_get("/audit", self._audit)
         app.router.add_get("/settings", self._settings)
         app.router.add_post("/settings", self._settings_post)
         app.router.add_get("/logs", self._logs)

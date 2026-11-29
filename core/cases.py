@@ -45,6 +45,15 @@ CREATE TABLE IF NOT EXISTS quarantine_snapshots (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_quarantine_user ON quarantine_snapshots (guild_id, user_id);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_guild ON audit_log (guild_id, id DESC);
 """
 
 
@@ -173,3 +182,19 @@ def get_quarantine_snapshot(guild_id: int, user_id: int) -> dict | None:
 
 def delete_quarantine_snapshot(guild_id: int, user_id: int) -> None:
     _run("DELETE FROM quarantine_snapshots WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
+
+
+def add_audit(guild_id: int, actor: str, action: str, details: str = "") -> int:
+    return int(_run(
+        "INSERT INTO audit_log (guild_id, actor, action, details, created_at) VALUES (?, ?, ?, ?, ?)",
+        (guild_id, actor, action, details, time.time()),
+    ))
+
+
+def list_audit(guild_id: int, limit: int = 50) -> list[dict]:
+    rows = _run(
+        "SELECT * FROM audit_log WHERE guild_id = ? ORDER BY id DESC LIMIT ?",
+        (guild_id, limit),
+        fetch="all",
+    )
+    return [dict(r) for r in rows]
