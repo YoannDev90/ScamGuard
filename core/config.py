@@ -420,6 +420,20 @@ class GuildConfig:
         return True
 
     def batch_apply(self, **changes) -> None:
+        if changes.get("reset"):
+            VersionManager(self).snapshot()
+            self.data = {
+                "guild_id": self.guild_id,
+                "_version": self.data.get("_version", 0) + 1,
+                "settings": {},
+                "keywords": [],
+                "actions": {"scam": [], "suspicious": [], "banned_image": []},
+                "ignored": {"user_ids": [], "role_ids": [], "channel_ids": []},
+            }
+            self._invalidate_cache()
+            self._save()
+            return
+        VersionManager(self).snapshot()
         for key, value in changes.items():
             if key == "settings" and isinstance(value, dict):
                 self.data.setdefault("settings", {}).update(value)
@@ -431,20 +445,6 @@ class GuildConfig:
                 }
             elif key == "keywords" and isinstance(value, list):
                 self.data["keywords"] = value
-            elif key == "reset" and value:
-                VersionManager(self).snapshot()
-                self.data = {
-                    "guild_id": self.guild_id,
-                    "_version": self.data.get("_version", 0) + 1,
-                    "settings": {},
-                    "keywords": [],
-                    "actions": {"scam": [], "suspicious": [], "banned_image": []},
-                    "ignored": {"user_ids": [], "role_ids": [], "channel_ids": []},
-                }
-                self._invalidate_cache()
-                self._save()
-                return
-        VersionManager(self).snapshot()
         self.data["_version"] = self.data.get("_version", 0) + 1
         self._invalidate_cache()
         self._save()
