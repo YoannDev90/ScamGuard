@@ -97,6 +97,16 @@ class Monitor(commands.Cog, name="Monitor"):
         except discord.Forbidden:
             log.warning("Cannot send alert to #%s", target.name)
 
+    async def _dm_author(self, message: discord.Message, gc) -> None:
+        try:
+            text = gc.get("warn_message_default", "Votre message a été signalé.")
+            await message.author.send(
+                f"**{text}**\nServeur: {message.guild.name}\nSalon: {message.channel.mention}"
+            )
+            log.info("DM sent to %d guild=%d", message.author.id, message.guild.id)
+        except discord.HTTPException:
+            log.debug("DM blocked for %d guild=%d", message.author.id, message.guild.id)
+
     # ── Main message handler ─────────────────────────────────────────
 
     @commands.Cog.listener()
@@ -183,6 +193,16 @@ class Monitor(commands.Cog, name="Monitor"):
             if "delete" in action_types and message.channel.permissions_for(message.guild.me).manage_messages:
                 await self._batch_cleanup(message)
 
+        # auto_delete setting: delete the flagged scam message unless an action did it
+        if is_scam and gc.get("auto_delete", False) and "delete" not in action_types:
+            me = message.guild.me
+            if me and message.channel.permissions_for(me).manage_messages:
+                try:
+                    await message.delete()
+                    log.info("Auto-delete msg=%d guild=%d", message.id, gid)
+                except discord.HTTPException:
+                    log.debug("Auto-delete failed msg=%d guild=%d", message.id, gid)
+
         sm.flush()
         self._cooldowns[uid] = now
         self._clean_cooldowns()
@@ -190,6 +210,8 @@ class Monitor(commands.Cog, name="Monitor"):
 
         # Alert skipped if on cooldown (avoid spam in alert channel)
         if not on_cooldown:
+            if gc.get("dm_author_on_alert", False) and "warn" not in action_types:
+                await self._dm_author(message, gc)
             await self._send_alert(message, result, gc)
         else:
             log.debug("Alert skip (cooldown) user=%d msg=%d", uid, message.id)
