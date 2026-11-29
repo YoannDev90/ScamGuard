@@ -116,6 +116,60 @@ You can modify `config/settings.json` directly or use `/config set <key> <value>
 | `signal_crosspost_score` | `20` | Same content across multiple channels |
 | `signal_crosspost_window` | `300` | Time window (seconds) |
 | `signal_crosspost_min_channels` | `2` | Minimum channels to trigger |
+| `signal_first_message_seconds` | `60` | First message within this delay after joining |
+| `signal_first_message_score` | `8` | Bonus for a first message shortly after joining |
+| `signal_burst_window` | `10` | Per-user message burst window (seconds) |
+| `signal_burst_count` | `5` | Messages in the window before the burst signal |
+| `signal_burst_score` | `12` | Bonus for a message burst |
+| `signal_channel_burst_window` | `60` | Per-channel rate window (seconds) |
+| `signal_channel_burst_min_count` | `8` | Minimum messages in the window |
+| `signal_channel_burst_multiplier` | `3.0` | Current rate must exceed the baseline by this factor |
+| `signal_channel_burst_score` | `10` | Bonus for a channel rate anomaly |
+| `signal_join_burst_window` | `60` | Join burst window (seconds) |
+| `signal_join_burst_threshold` | `5` | Joins in the window before the signal fires |
+| `signal_join_burst_score` | `12` | Bonus for a recent member during a join burst |
+| `signal_edit_link_score` | `20` | Bonus when an edit adds a URL |
+| `signal_delete_repost_window` | `300` | Window to match a deleted message with a repost |
+| `signal_delete_repost_score` | `15` | Bonus for a quick delete/repost |
+| `signal_template_reuse_window` | `86400` | Cross-guild template retention (seconds) |
+| `signal_template_reuse_min_length` | `40` | Minimum text length for template matching |
+| `signal_template_reuse_score` | `25` | Bonus when the same template is seen in another guild |
+
+### Signal Families
+
+Every factor belongs to a family. Family caps stop correlated signals (for
+example account age, join age and first message) from stacking indefinitely.
+
+```text
+family score = min(cap, sum(points) × weight)
+total score  = min(100, sum(family scores))
+```
+
+| Cap key | Default | Weight key | Default |
+|---------|--------:|------------|--------:|
+| `signal_cap_identity` | `25` | `signal_weight_identity` | `0.9` |
+| `signal_cap_behavior` | `35` | `signal_weight_behavior` | `1.1` |
+| `signal_cap_content` | `45` | `signal_weight_content` | `1.0` |
+| `signal_cap_links` | `45` | `signal_weight_links` | `1.15` |
+| `signal_cap_media` | `55` | `signal_weight_media` | `1.1` |
+| `signal_cap_context` | `35` | `signal_weight_context` | `1.2` |
+| `signal_cap_weak` | `5` | `signal_weight_weak` | `0.5` |
+
+Family mapping:
+
+- **identity**: account age, join age, first interaction, first message delay,
+  avatar, username patterns.
+- **behavior**: cross-posting, bursts, channel rate anomalies, join bursts,
+  edits that add URLs, delete/repost, cross-guild template reuse.
+- **content**: keywords, OCR text, AI verdict, text-only factors.
+- **links**: URL, domain, shortener, invite and redirect factors.
+- **media**: banned images, attachments, archives, VirusTotal, QR codes.
+- **context**: honeypot, raid, webhook and mention factors.
+- **weak**: presence and typing signals, capped at 5 points.
+
+Each result also includes a `signal_breakdown` object with raw points,
+per-family caps and effective scores. When a family reaches its cap, the alert
+shows a line such as `behavior_cap 35/35`.
 
 ### URL Detection
 
@@ -341,27 +395,45 @@ If `delete` is in the action list and the bot has `manage_messages` permission, 
 
 ## Scoring System
 
-Total score = keyword matches + OCR text bonus + user signals + URL reputation + AI verdict.
+Factors are grouped into families, capped and weighted before they are added:
+
+```text
+family score = min(cap, sum(points) × weight)
+total score  = min(100, sum(family scores))
+```
+
+This means adding another signal in the same family still helps, but only until
+the family cap is reached. The default caps and weights are documented in
+[Signal Families](#signal-families). Every result also exposes a
+`signal_breakdown` object with raw points and effective family scores.
 
 Before keyword matching, text is normalized: NFKC, invisible control characters removed, common Cyrillic/Greek lookalikes mapped to Latin, spaced or dotted letters rejoined, and a leetspeak variant is also tested.
 
-| Source | Typical range |
-|--------|---------------|
-| Keyword match | 5–50 per match |
-| No text bonus | +10 |
-| Account age | +15 |
-| Join age | +15 |
-| First interaction | +10 |
-| Image only | +10 |
-| No avatar | +5 |
-| Cross-posting | +20 |
-| URL shortener | +15 |
-| IP-based domain | +20 |
-| Suspect TLD | +10 |
-| New domain | +25 |
-| New/small Discord invite | up to +30 |
-| QR code in image | +5 |
-| AI verdict | +30 (if enabled and flagged) |
+| Source | Family | Typical points |
+|--------|--------|----------------|
+| Keyword match | content | 5–50 per match |
+| No text bonus | media | +10 |
+| Account age | identity | +15 |
+| Join age | identity | +15 |
+| First interaction | identity | +10 |
+| First message after join | identity | +8 |
+| Image only | identity | +10 |
+| No avatar | identity | +5 |
+| Cross-posting | behavior | +20 |
+| Message burst | behavior | +12 |
+| Channel rate anomaly | behavior | +10 |
+| Join burst | behavior | +12 |
+| Edit adds URL | behavior | +20 |
+| Delete then repost | behavior | +15 |
+| Cross-guild template reuse | behavior | +25 |
+| URL shortener | links | +15 |
+| IP-based domain | links | +20 |
+| Suspect TLD | links | +10 |
+| New domain | links | +25 |
+| New/small Discord invite | links | up to +30 |
+| Banned image | media | +50 |
+| QR code in image | media | +5 |
+| AI verdict | content | +30 (if enabled and flagged) |
 
 ---
 

@@ -9,6 +9,8 @@ Discord bot for crypto scam detection using **OCR**, **weighted keywords**, **us
 - QR code decoding from images, with URL checks on the payload
 - Perceptual hash matching against banned images
 - User signals: account age, join age, first interaction, cross-posting, avatar, image-only
+- Behavioural signals: join bursts, message bursts, per-channel rate anomalies, edit-added links, delete/repost, cross-guild template reuse
+- Capped signal families: identity, behaviour, content, links, media and context cannot stack without limit
 - URL checks: shorteners, suspect TLDs, IP-based, domain age (whois), whitelist
 - Discord invite checks: new guilds and small member counts
 - AI second opinion via litellm (optional, disabled by default)
@@ -94,6 +96,36 @@ actions record the named token owner, or `dashboard` when the shared token is
 used. Do not expose the dashboard directly on the public internet: put it behind
 a TLS reverse proxy and keep the tokens secret.
 
+## Signal scoring
+
+Detection factors are grouped into families and scored with configurable caps
+and multipliers. This prevents correlated evidence from stacking without limit:
+
+```text
+family score = min(cap, sum(points) × weight)
+total score  = min(100, sum(family scores))
+```
+
+Default families and caps:
+
+| Family | Cap | Default weight |
+|--------|----:|---------------:|
+| identity | 25 | 0.9 |
+| behaviour | 35 | 1.1 |
+| content | 45 | 1.0 |
+| links | 45 | 1.15 |
+| media | 55 | 1.1 |
+| context | 35 | 1.2 |
+| weak | 5 | 0.5 |
+
+The behaviour family includes join bursts, per-user bursts, channel rate
+anomalies, edit-added links, delete/repost, cross-posting and cross-guild
+template reuse. Template reuse stores only a normalized hash, ignores the URL
+payload and expires after 24 hours. Behavioural state is in memory, so it is
+reset when the bot restarts.
+
+See [CONFIG.md](CONFIG.md#signal-families) for every key and default.
+
 ## Tests
 
 ```bash
@@ -102,9 +134,10 @@ python -m pytest
 python -m ruff check .
 ```
 
-The suite covers i18n parity, detection helpers, cases and quarantine
-snapshots, moderation actions, dashboard authentication/CSRF and config
-versioning. GitHub Actions runs it on Python 3.10 and 3.12.
+The suite covers i18n parity, detection helpers, capped signal scoring,
+behavioural signals, cases and quarantine snapshots, moderation actions,
+dashboard authentication/CSRF and config versioning. GitHub Actions runs it on
+Python 3.10 and 3.12.
 
 ## Requirements
 
