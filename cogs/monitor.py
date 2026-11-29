@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import OrderedDict
 
 import discord
 from discord.ext import commands
@@ -16,7 +17,8 @@ from cogs._actions import execute_actions, _build_alert_embed
 log = logging.getLogger("cogs.monitor")
 
 _COOLDOWN_CLEANUP_INTERVAL = 600
-_reported: set[int] = set()
+_REPORTED_MAX = 10000
+_reported: OrderedDict[int, None] = OrderedDict()
 
 
 class Monitor(commands.Cog, name="Monitor"):
@@ -234,6 +236,12 @@ class Monitor(commands.Cog, name="Monitor"):
             return
         gc = get_guild_config(payload.guild_id)
         emoji = str(payload.emoji)
+        reactions_cfg = gc.get("reactions", {})
+        is_clear = emoji == reactions_cfg.get("clear", "\u2705")
+        is_report = gc.get("enable_report", True) and emoji == gc.get("report_emoji", "\U0001f46e")
+        if not is_clear and not is_report:
+            return
+
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
             return
@@ -243,24 +251,22 @@ class Monitor(commands.Cog, name="Monitor"):
             return
 
         # Clear bot reactions
-        reactions_cfg = gc.get("reactions", {})
-        if emoji == reactions_cfg.get("clear", "\u2705"):
+        if is_clear:
             for r in msg.reactions:
                 if r.me:
                     try:
                         await r.remove(self.bot.user)
-                    except (discord.HTTPException, discord.Forbidden):
+                    except discord.HTTPException:
                         pass
 
         # Report system — re-analyze with bonus score
-        if not gc.get("enable_report", True):
-            return
-        report_emoji = gc.get("report_emoji", "\U0001f46e")
-        if emoji != report_emoji:
+        if not is_report:
             return
         if msg.id in _reported:
             return
-        _reported.add(msg.id)
+        _reported[msg.id] = None
+        while len(_reported) > _REPORTED_MAX:
+            _reported.popitem(last=False)
 
         bonus = gc.get("report_score_bonus", 25)
         try:
