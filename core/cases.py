@@ -9,6 +9,8 @@ from pathlib import Path
 
 log = logging.getLogger("core.cases")
 
+AUDIT_MAX_ROWS = 500
+
 DB_PATH = Path("data/cases.sqlite3")
 
 _SCHEMA = """
@@ -184,11 +186,17 @@ def delete_quarantine_snapshot(guild_id: int, user_id: int) -> None:
     _run("DELETE FROM quarantine_snapshots WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
 
 
-def add_audit(guild_id: int, actor: str, action: str, details: str = "") -> int:
-    return int(_run(
+def add_audit(guild_id: int, actor: str, action: str, details: str = "", keep: int = AUDIT_MAX_ROWS) -> int:
+    audit_id = int(_run(
         "INSERT INTO audit_log (guild_id, actor, action, details, created_at) VALUES (?, ?, ?, ?, ?)",
         (guild_id, actor, action, details, time.time()),
     ))
+    _run(
+        "DELETE FROM audit_log WHERE guild_id = ? AND id NOT IN "
+        "(SELECT id FROM audit_log WHERE guild_id = ? ORDER BY id DESC LIMIT ?)",
+        (guild_id, guild_id, keep),
+    )
+    return audit_id
 
 
 def list_audit(guild_id: int, limit: int = 50) -> list[dict]:

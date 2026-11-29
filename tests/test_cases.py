@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 
 from core.cases import (
+    add_audit,
     add_note,
     add_temp_action,
     create_case,
@@ -11,6 +12,7 @@ from core.cases import (
     due_temp_actions,
     get_case,
     get_quarantine_snapshot,
+    list_audit,
     list_cases,
     save_quarantine_snapshot,
     set_status,
@@ -59,6 +61,16 @@ def test_temp_actions_are_due_and_deletable() -> None:
     assert [row["id"] for row in due] == [action_id]
     delete_temp_action(action_id)
     assert due_temp_actions(time.time()) == []
+
+
+def test_audit_log_rotates_per_guild() -> None:
+    for index in range(5):
+        add_audit(10, "alice", f"event-{index}", keep=3)
+    add_audit(11, "bob", "other-guild", keep=3)
+
+    rows = list_audit(10)
+    assert [row["action"] for row in rows] == ["event-4", "event-3", "event-2"]
+    assert [row["action"] for row in list_audit(11)] == ["other-guild"]
 
 
 def test_quarantine_snapshot_is_replaced_and_deleted() -> None:
