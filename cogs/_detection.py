@@ -13,6 +13,7 @@ import os
 import re
 import socket
 import time
+import unicodedata
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urljoin, urlparse
@@ -33,6 +34,22 @@ _seen_users: set[int] = set()
 # URL extraction regex
 _URL_RE = re.compile(r"https?://[^\s<>\"')]+", re.I)
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+# Obfuscation handling: invisible separators, lookalike scripts, spaced letters
+_INVISIBLE_RE = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+_CONFUSABLES = str.maketrans({
+    "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h", "о": "o",
+    "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "ѕ": "s", "і": "i",
+    "ј": "j", "ԁ": "d", "ӏ": "l", "һ": "h", "ԛ": "q", "ԝ": "w", "ɡ": "g",
+    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O",
+    "Р": "P", "С": "C", "Т": "T", "У": "Y", "Х": "X", "Ѕ": "S", "І": "I",
+    "Ј": "J", "Ӏ": "I",
+    "α": "a", "β": "b", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ο": "o",
+    "ρ": "p", "τ": "t", "υ": "u", "χ": "x", "γ": "y",
+    "Α": "A", "Β": "B", "Ε": "E", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N",
+    "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+})
+_OBFUSCATED_LETTERS_RE = re.compile(r"(?<!\w)(?:[^\W\d_][\s.\-_*]+){2,}[^\W\d_](?!\w)")
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 # Domain age cache: domain -> (age_days, timestamp)
 _domain_age_cache: dict[str, tuple[int | None, float]] = {}
 _DOMAIN_CACHE_TTL = 3600
@@ -73,6 +90,17 @@ async def _host_is_public(host: str, loop: asyncio.AbstractEventLoop) -> bool:
     if not infos:
         return False
     return all(_is_public_ip(info[4][0]) for info in infos)
+
+
+def normalize_text(text: str, *, leet: bool = False) -> str:
+    """Undo common text obfuscation before keyword matching."""
+    text = unicodedata.normalize("NFKC", text)
+    text = _INVISIBLE_RE.sub("", text)
+    text = text.translate(_CONFUSABLES)
+    text = _OBFUSCATED_LETTERS_RE.sub(lambda m: re.sub(r"[\s.\-_*]+", "", m.group(0)), text)
+    if leet:
+        text = text.translate(_LEET)
+    return text
 
 
 def _ocr_cache_key(data: bytes) -> str:
@@ -671,15 +699,18 @@ class Detector:
         if not all_text:
             return result
 
-        # Keyword matching (case-insensitive substring)
-        all_lower = all_text.lower()
+        # Keyword matching (case-insensitive substring, de-obfuscated)
+        normalized_text = normalize_text(all_text)
+        all_lower = normalized_text.lower()
+        leet_lower = all_lower.translate(_LEET)
         factors: list[tuple[str, int]] = []
         details: list[str] = []
         matched = 0
 
         compiled = gc.get_compiled_keywords()
         for word, weight, desc in compiled:
-            if word in all_lower:
+            needle = normalize_text(word).lower()
+            if needle in all_lower or needle in leet_lower:
                 factors.append((word.replace(" ", "_"), weight))
                 details.append(f"{word} ({weight})")
                 matched += 1
@@ -706,7 +737,7 @@ class Detector:
 
         # AI second opinion (optional)
         if all_text:
-            ai_bonus = await self._ai_check(all_text, gc)
+            ai_bonus = await self._ai_check(normalized_text, gc)
             if ai_bonus:
                 factors.append(("ai_verdict", ai_bonus))
                 details.append(f"ai_verdict (+{ai_bonus})")
