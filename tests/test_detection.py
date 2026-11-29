@@ -76,6 +76,61 @@ async def test_attachment_scan_can_be_disabled() -> None:
     assert await detector._check_attachments(MessageStub([AttachmentStub("x.exe")]), gc) == []
 
 
+async def test_attachment_metadata_is_wired_into_scanning() -> None:
+    detector = Detector.__new__(Detector)
+    gc = GuildConfigStub(
+        attachment_scan_enabled=True,
+        suspicious_extensions=[".exe"],
+        archive_extensions=[],
+        attachment_max_score=40,
+        attachment_score=30,
+        archive_score=10,
+        attachment_double_ext_score=30,
+        attachment_rtlo_score=30,
+        attachment_hidden_ext_score=20,
+        attachment_mime_mismatch_score=20,
+        attachment_no_ext_dangerous_mime_score=20,
+        virustotal_enabled=False,
+    )
+    message = MessageStub([AttachmentStub("invoice.pdf.exe")])
+
+    factors = await detector._check_attachments(message, gc)
+
+    assert factors[0] == ("attachment_double_ext", 30)
+    assert ("attachment_exe", 10) in factors
+
+
+async def test_url_intelligence_is_wired_into_url_checks() -> None:
+    detector = Detector.__new__(Detector)
+    gc = GuildConfigStub(
+        url_redirect_enabled=False,
+        url_max_score=50,
+        trusted_domains=["discord.com"],
+        brand_domains=["paypal.com"],
+        url_shorteners=[],
+        suspect_tlds=[],
+        url_new_domain_days=30,
+        url_new_domain_score=0,
+        url_shortener_score=15,
+        url_ip_score=20,
+        url_suspect_tld_score=10,
+        url_userinfo_score=20,
+        url_punycode_score=10,
+        url_mixed_script_score=15,
+        url_lookalike_score=20,
+    )
+    gc.get_whitelisted_domains = lambda: []
+    message = SignalMessageStub(content="https://paypa1.com/login")
+
+    async def no_domain(*_args):
+        return None
+
+    detector._analyze_domain = no_domain
+    factors = await detector._check_urls(message, gc)
+
+    assert ("url_lookalike_paypal", 20) in factors
+
+
 async def test_attachment_score_respects_the_cap() -> None:
     detector = Detector.__new__(Detector)
     gc = GuildConfigStub(
@@ -301,6 +356,43 @@ def test_channel_rate_anomaly_is_detected_after_warmup(monkeypatch) -> None:
         results.append(dict(detector._compute_user_signals(message, gc, False)))
 
     assert "channel_burst_8msg" in results[-1]
+
+
+async def test_analyze_message_applies_reputation_trust_discount() -> None:
+    from core.cases import create_case, set_status
+
+    for _ in range(2):
+        case_id = create_case(1, 1, score=60, reason="prior false positive")
+        set_status(case_id, "false_positive")
+
+    detector = Detector.__new__(Detector)
+
+    async def no_images(_message, _gc):
+        return []
+
+    async def no_attachments(_message, _gc):
+        return []
+
+    async def no_urls(_message, _gc, _extra=""):
+        return []
+
+    async def no_ai(_text, _gc):
+        return None
+
+    detector._get_image_urls = no_images
+    detector._check_attachments = no_attachments
+    detector._check_urls = no_urls
+    detector._ai_check = no_ai
+
+    gc = _quiet_gc()
+    gc.get_compiled_keywords = lambda: [("seed phrase", 50, "")]
+    message = SignalMessageStub(content="seed phrase please")
+
+    result = await detector.analyze_message(message, gc, event="manual")
+
+    assert result["score"] == 35
+    assert result["signal_breakdown"]["adjustments"] == [{"name": "reputation_trusted", "points": -10}]
+    assert result["signal_breakdown"]["final_total"] == 35
 
 
 async def test_analyze_message_applies_family_caps() -> None:

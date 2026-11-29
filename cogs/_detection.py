@@ -21,8 +21,23 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 import discord
 from core.ai_config import ai_config
+from core.attachments import attachment_metadata_signals, inspect_archive
 from core.config import GuildConfig, config as global_cfg
+from core.reputation import reputation_signals
 from core.signals import score_factors
+from cogs._graph import graph_signals, record_graph_join, reset_graph_state
+from cogs._runtime_signals import (
+    consume_typing,
+    reset_runtime_state,
+    status_signals,
+    typing_signals,
+)
+from core.url_intel import (
+    clear_url_intel_cache,
+    domain_signals,
+    redirect_signals,
+    resolve_redirect_chain,
+)
 
 log = logging.getLogger("cogs.detection")
 
@@ -140,11 +155,26 @@ def _template_hash(text: str) -> str:
     return hashlib.sha256(normalized.encode()).hexdigest()[:16]
 
 
-def record_member_join(guild_id: int, timestamp: float | None = None) -> None:
+def record_member_join(
+    guild_id: int,
+    user_id: int | None = None,
+    *,
+    created_at: float | None = None,
+    inviter_id: int | None = None,
+    timestamp: float | None = None,
+) -> None:
     now = time.time() if timestamp is None else timestamp
     joins = [ts for ts in _JOINS.get(guild_id, []) if now - ts <= 600]
     joins.append(now)
     _JOINS[guild_id] = joins[-100:]
+    if user_id is not None:
+        record_graph_join(
+            guild_id,
+            user_id,
+            created_at=created_at,
+            inviter_id=inviter_id,
+            timestamp=now,
+        )
 
 
 def record_deleted_message(message: discord.Message) -> None:
@@ -169,6 +199,9 @@ def reset_signal_state() -> None:
     _CHANNEL_LAST_SIGNAL.clear()
     _DELETED_REPOSTS.clear()
     _TEMPLATES.clear()
+    reset_graph_state()
+    reset_runtime_state()
+    clear_url_intel_cache()
 
 
 def _ocr_cache_key(data: bytes) -> str:
@@ -391,7 +424,7 @@ class Detector:
             return []
 
     async def _check_attachments(self, message: discord.Message, gc: GuildConfig) -> list[tuple[str, int]]:
-        """Score suspicious non-image attachments and optionally check hashes on VirusTotal."""
+        """Score suspicious attachments, filenames, MIME types and archives."""
         if not gc.get("attachment_scan_enabled", True):
             return []
         suspicious = {e.lower() for e in gc.get("suspicious_extensions", [])}
@@ -400,24 +433,47 @@ class Detector:
         factors: list[tuple[str, int]] = []
         seen: set[str] = set()
         total = 0
-        for att in message.attachments:
-            ext = Path(att.filename.lower()).suffix
-            if ext in seen:
-                continue
-            if ext in suspicious:
-                score = min(int(gc.get("attachment_score", 30)), max_total - total)
-                label = f"attachment_{ext.lstrip('.')}"
-            elif ext in archives:
-                score = min(int(gc.get("archive_score", 10)), max_total - total)
-                label = f"archive_{ext.lstrip('.')}"
-            else:
-                continue
+
+        def add(label: str, score: int) -> bool:
+            nonlocal total
+            score = min(int(score), max_total - total)
             if score <= 0:
-                break
-            seen.add(ext)
+                return False
             factors.append((label, score))
             total += score
-            log.debug("Attachment %s in msg=%d (+%d)", ext, message.id, score)
+            return True
+
+        for att in message.attachments:
+            for label, score in attachment_metadata_signals(att, gc):
+                add(label, score)
+                if total >= max_total:
+                    break
+            if total >= max_total:
+                break
+
+            ext = Path(att.filename.lower()).suffix
+            if ext not in seen:
+                if ext in suspicious:
+                    if add(f"attachment_{ext.lstrip('.')}", int(gc.get("attachment_score", 30))):
+                        seen.add(ext)
+                        log.debug("Attachment %s in msg=%d (+%d)", ext, message.id, factors[-1][1])
+                elif ext in archives:
+                    if add(f"archive_{ext.lstrip('.')}", int(gc.get("archive_score", 10))):
+                        seen.add(ext)
+                        log.debug("Archive %s in msg=%d (+%d)", ext, message.id, factors[-1][1])
+
+            if ext in archives and gc.get("archive_inspect_enabled", False):
+                max_archive = int(gc.get("archive_max_size", 10485760))
+                if att.size <= max_archive:
+                    try:
+                        data = await att.read()
+                    except (discord.HTTPException, OSError, AttributeError):
+                        data = b""
+                    if data:
+                        for label, score in inspect_archive(data, att.filename, gc):
+                            add(label, score)
+                            if total >= max_total:
+                                break
             if total >= max_total:
                 break
 
@@ -635,7 +691,7 @@ class Detector:
                 log.debug("Invite %s: %d members (+%d)", code, members, score)
 
     async def _check_urls(self, message: discord.Message, gc: GuildConfig, extra_text: str = "") -> list[tuple[str, int]]:
-        """Check URLs for suspicious patterns, resolve shorteners, check domain age."""
+        """Check URLs, redirects, punycode/homoglyphs, shorteners and domain age."""
         factors: list[tuple[str, int]] = []
         text = message.content
         if extra_text:
@@ -647,13 +703,22 @@ class Detector:
         if not urls:
             return factors
 
-        whitelisted = gc.get_whitelisted_domains()
-        trusted = gc.get("trusted_domains", [])
+        whitelisted = {d.lower() for d in gc.get_whitelisted_domains()}
+        trusted = {d.lower() for d in gc.get("trusted_domains", [])}
         shorteners = gc.get("url_shorteners", [])
         suspect_tlds = gc.get("suspect_tlds", [])
-        max_total = gc.get("url_max_score", 50)
+        max_total = int(gc.get("url_max_score", 50))
         new_domain_days = gc.get("url_new_domain_days", 30)
+        redirect_budget = int(gc.get("url_redirect_max_urls", 3))
+        redirects_done = 0
         seen_domains: set[str] = set()
+
+        def add(label: str, score: int) -> bool:
+            score = min(int(score), max_total - sum(s for _, s in factors))
+            if score <= 0:
+                return False
+            factors.append((label, score))
+            return True
 
         for url in urls[:5]:
             invite = _INVITE_RE.match(url)
@@ -665,45 +730,62 @@ class Detector:
                 continue
             try:
                 parsed = urlparse(url)
-                domain = parsed.netloc.lower()
-                if ":" in domain:
-                    domain = domain.split(":")[0]
+                domain = (parsed.hostname or "").lower().rstrip(".")
                 if domain.startswith("www."):
                     domain = domain[4:]
-                if not domain:
-                    continue
-                if domain in seen_domains:
+                if not domain or domain in seen_domains:
                     continue
                 seen_domains.add(domain)
                 if domain in whitelisted or domain in trusted:
                     continue
 
-                total = sum(s for _, s in factors)
+                for label, score in domain_signals(url, gc):
+                    add(label, score)
+
                 is_shortener = domain in shorteners
 
-                # URL shortener → resolve redirect, check final domain
+                # URL shortener → resolve redirect, check final domain.
                 if is_shortener:
-                    score = gc.get("url_shortener_score", 15)
-                    if score and total < max_total:
-                        factors.append((f"url_shortener_{domain}", score))
-                        total += score
-                        log.debug("URL: shortener %s (+%d)", domain, score)
-
+                    add(f"url_shortener_{domain}", int(gc.get("url_shortener_score", 15)))
                     final_url = await self._resolve_short_url(url)
                     if final_url:
-                        final_parsed = urlparse(final_url)
-                        final_domain = final_parsed.netloc.lower()
-                        if ":" in final_domain:
-                            final_domain = final_domain.split(":")[0]
+                        final_domain = (urlparse(final_url).hostname or "").lower().rstrip(".")
                         if final_domain.startswith("www."):
                             final_domain = final_domain[4:]
                         if final_domain and final_domain != domain and final_domain not in seen_domains:
                             seen_domains.add(final_domain)
-                            if final_domain in whitelisted:
+                            if final_domain in whitelisted or final_domain in trusted:
                                 continue
-                            f_total = sum(s for _, s in factors)
-                            await self._analyze_domain(final_domain, factors, f_total, gc, suspect_tlds, max_total, new_domain_days)
+                            for label, score in domain_signals(final_url, gc):
+                                add(label, score)
+                            await self._analyze_domain(
+                                final_domain, factors, sum(s for _, s in factors), gc, suspect_tlds, max_total, new_domain_days
+                            )
                     continue
+
+                # Follow normal redirects when enabled, then analyse the destination.
+                if gc.get("url_redirect_enabled", True) and redirects_done < redirect_budget:
+                    redirects_done += 1
+                    result = await resolve_redirect_chain(
+                        self.session,
+                        url,
+                        self._is_safe_url,
+                        max_hops=int(gc.get("url_redirect_max_hops", 5)),
+                        timeout=float(gc.get("url_redirect_timeout", 3.0)),
+                    )
+                    for label, score in redirect_signals(result, gc):
+                        add(label, score)
+                    final_domain = (result.final_domain or "").lower().rstrip(".")
+                    if final_domain.startswith("www."):
+                        final_domain = final_domain[4:]
+                    if final_domain and final_domain != domain and final_domain not in seen_domains:
+                        seen_domains.add(final_domain)
+                        if final_domain not in whitelisted and final_domain not in trusted and result.final_url:
+                            for label, score in domain_signals(result.final_url, gc):
+                                add(label, score)
+                            await self._analyze_domain(
+                                final_domain, factors, sum(s for _, s in factors), gc, suspect_tlds, max_total, new_domain_days
+                            )
 
                 # Domain checks (IP, TLD, age)
                 await self._analyze_domain(domain, factors, sum(s for _, s in factors), gc, suspect_tlds, max_total, new_domain_days)
@@ -800,6 +882,65 @@ class Detector:
             log.debug("whois lookup failed for %s", domain)
         return None
 
+    # ── Context and profile signals ──────────────────────────────────
+
+    def scan_status(self, text: str, gc: GuildConfig) -> list[tuple[str, int]]:
+        """Scan a custom status without running full message analysis."""
+        if not text.strip():
+            return []
+        normalized = normalize_text(text).lower()
+        factors: dict[str, int] = {}
+        keyword_score = int(gc.get("status_keyword_score", 10))
+        if keyword_score:
+            compiled = getattr(gc, "get_compiled_keywords", lambda: [])()
+            if any(normalize_text(word).lower() in normalized for word, _, _ in compiled):
+                factors["status_keyword"] = keyword_score
+
+        url_score = int(gc.get("status_url_score", 10))
+        invite_score = int(gc.get("status_invite_score", 10))
+        lookalike_score = int(gc.get("status_lookalike_score", 15))
+        for url in _URL_RE.findall(text)[:3]:
+            if _INVITE_RE.match(url):
+                if invite_score:
+                    factors["status_invite"] = invite_score
+                continue
+            if url_score:
+                factors["status_url"] = url_score
+            if lookalike_score and any(
+                name.startswith(("url_lookalike", "url_mixed_script", "url_punycode", "url_userinfo"))
+                for name, _ in domain_signals(url, gc)
+            ):
+                factors["status_lookalike_url"] = lookalike_score
+        return list(factors.items())
+
+    def _compute_context_signals(self, message: discord.Message, gc: GuildConfig) -> list[tuple[str, int]]:
+        signals: list[tuple[str, int]] = []
+        webhook_id = getattr(message, "webhook_id", None)
+        if webhook_id:
+            trusted = {int(value) for value in (gc.get("trusted_webhook_ids", []) or [])}
+            score = int(gc.get("webhook_score", 10))
+            if score and int(webhook_id) not in trusted:
+                signals.append(("webhook_message", score))
+
+        if getattr(message, "mention_everyone", False):
+            score = int(gc.get("everyone_mention_score", 10))
+            if score:
+                signals.append(("everyone_mention", score))
+
+        staff_roles = {int(value) for value in (gc.get("staff_role_ids", []) or [])}
+        staff_score = int(gc.get("staff_mention_score", 10))
+        if staff_roles and staff_score:
+            role_ids = {role.id for role in getattr(message, "role_mentions", [])}
+            member_ids = {
+                member.id
+                for member in getattr(message, "mentions", [])
+                if member.id == getattr(getattr(message, "guild", None), "owner_id", None)
+                or any(role.id in staff_roles for role in getattr(member, "roles", []))
+            }
+            if role_ids & staff_roles or member_ids:
+                signals.append(("staff_mention", staff_score))
+        return signals
+
     # ── User signals ──────────────────────────────────────────────────
 
     def _compute_user_signals(
@@ -819,6 +960,24 @@ class Detector:
         first_seen = uid not in _seen_users
         if first_seen:
             _seen_users.add(uid)
+
+        created_at = getattr(message.author, "created_at", None)
+        account_age_days = (now - created_at).days if created_at else None
+
+        if event == "create":
+            message_ts = getattr(message, "created_at", None)
+            typing_started = consume_typing(gid, cid, uid)
+            signals.extend(
+                typing_signals(
+                    gc,
+                    typing_started=typing_started.timestamp() if hasattr(typing_started, "timestamp") else typing_started,
+                    message_ts=message_ts.timestamp() if hasattr(message_ts, "timestamp") else message_ts,
+                    has_url=has_urls or bool(urls_in_text(message.content)),
+                    account_age_days=account_age_days,
+                )
+            )
+            signals.extend(status_signals(gid, uid, gc))
+            signals.extend(graph_signals(gid, uid, gc))
 
         # Account age
         min_days = gc.get("signal_account_age_days", 30)
@@ -1131,9 +1290,27 @@ class Detector:
             factors.append(("no_text", bonus))
             details.append(f"no_text (+{bonus})")
 
-        # User behavioural signals
-        user_signals = self._compute_user_signals(message, gc, bool(urls), event=event)
+        # User behavioural signals. Webhook authors are not guild members.
+        user_signals = (
+            []
+            if getattr(message, "webhook_id", None)
+            else self._compute_user_signals(message, gc, bool(urls), event=event)
+        )
         for name, s in user_signals:
+            factors.append((name, s))
+            details.append(f"{name} (+{s})")
+
+        context_signals = self._compute_context_signals(message, gc)
+        for name, s in context_signals:
+            factors.append((name, s))
+            details.append(f"{name} (+{s})")
+
+        # Historical reputation from prior confirmed/false-positive cases.
+        guild_id = message.guild.id if message.guild else 0
+        message_ts = getattr(message, "created_at", None)
+        before = message_ts.timestamp() if hasattr(message_ts, "timestamp") else None
+        rep_factors, trust_discount = reputation_signals(gc, guild_id, message.author.id, before=before)
+        for name, s in rep_factors:
             factors.append((name, s))
             details.append(f"{name} (+{s})")
 
@@ -1151,10 +1328,17 @@ class Detector:
                 details.append(f"ai_verdict (+{ai_bonus})")
 
         breakdown = score_factors(factors, gc)
-        total = breakdown.total
+        total = max(0, breakdown.total - trust_discount)
         result["score"] = total
         result["signal_breakdown"] = breakdown.as_dict()
+        result["signal_breakdown"]["adjustments"] = (
+            [{"name": "reputation_trusted", "points": -trust_discount}] if trust_discount else []
+        )
+        result["signal_breakdown"]["final_total"] = total
         result["factors"].extend(f"{n} (+{p})" for n, p in factors)
+        if trust_discount:
+            result["factors"].append(f"reputation_trusted (-{trust_discount})")
+            details.append(f"reputation_trusted (-{trust_discount})")
         result["factors"].extend(breakdown.summary_lines())
         details.extend(breakdown.summary_lines())
 

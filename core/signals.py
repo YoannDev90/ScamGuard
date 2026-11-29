@@ -47,6 +47,8 @@ _BEHAVIOR_PREFIXES = (
     "edit_added_url",
     "join_burst",
     "template_reuse",
+    "account_cluster",
+    "invite_cluster",
 )
 _LINK_PREFIXES = (
     "url_",
@@ -54,6 +56,7 @@ _LINK_PREFIXES = (
     "domain_",
     "punycode",
     "shortener_",
+    "redirect_",
 )
 _MEDIA_PREFIXES = (
     "banned_image",
@@ -70,6 +73,9 @@ _CONTEXT_PREFIXES = (
     "webhook_",
     "staff_mention",
     "everyone_mention",
+    "status_",
+    "reputation_",
+    "inviter_",
 )
 _WEAK_PREFIXES = ("presence_", "typing_")
 

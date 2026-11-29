@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS cases (
     expires_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_cases_guild ON cases (guild_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_cases_user ON cases (guild_id, user_id, status, created_at);
 CREATE TABLE IF NOT EXISTS temp_actions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id INTEGER NOT NULL,
@@ -119,6 +120,21 @@ def list_cases(guild_id: int, status: str | None = None, limit: int = 10) -> lis
             fetch="all",
         )
     return [dict(r) for r in rows]
+
+
+def get_user_case_stats(guild_id: int, user_id: int, before: float | None = None) -> dict[str, int]:
+    """Return prior case counts used by the reputation signal."""
+    query = "SELECT status, COUNT(*) AS count FROM cases WHERE guild_id = ? AND user_id = ?"
+    params: tuple = (guild_id, user_id)
+    if before is not None:
+        query += " AND created_at < ?"
+        params += (before,)
+    query += " AND status IN ('confirmed', 'false_positive') GROUP BY status"
+    rows = _run(query, params, fetch="all")
+    stats = {"confirmed": 0, "false_positive": 0}
+    for row in rows:
+        stats[row["status"]] = int(row["count"])
+    return stats
 
 
 def add_note(case_id: int, author_id: int, note: str) -> bool:
