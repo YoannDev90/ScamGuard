@@ -56,7 +56,10 @@ class Monitor(commands.Cog, name="Monitor"):
     async def _temp_sweep(self) -> None:
         for row in due_temp_actions(time.time()):
             guild = self.bot.get_guild(row["guild_id"])
-            if guild is not None and row["action"] == "ban":
+            if guild is None:
+                # Keep the row so the unban is retried if the bot rejoins.
+                continue
+            if row["action"] == "ban":
                 try:
                     await guild.unban(discord.Object(id=row["user_id"]), reason="ScamGuard temporary ban expired")
                     log.info("Tempban expired user=%d guild=%d", row["user_id"], guild.id)
