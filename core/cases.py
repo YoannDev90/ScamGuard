@@ -28,6 +28,14 @@ CREATE TABLE IF NOT EXISTS cases (
     expires_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_cases_guild ON cases (guild_id, id DESC);
+CREATE TABLE IF NOT EXISTS temp_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_temp_expiry ON temp_actions (expires_at);
 """
 
 
@@ -108,3 +116,19 @@ def set_status(case_id: int, status: str) -> bool:
         return False
     _run("UPDATE cases SET status = ?, updated_at = ? WHERE id = ?", (status, time.time(), case_id))
     return True
+
+
+def add_temp_action(guild_id: int, user_id: int, action: str, expires_at: float) -> int:
+    return int(_run(
+        "INSERT INTO temp_actions (guild_id, user_id, action, expires_at) VALUES (?, ?, ?, ?)",
+        (guild_id, user_id, action, expires_at),
+    ))
+
+
+def due_temp_actions(now: float) -> list[dict]:
+    rows = _run("SELECT * FROM temp_actions WHERE expires_at <= ? ORDER BY expires_at", (now,), fetch="all")
+    return [dict(r) for r in rows]
+
+
+def delete_temp_action(action_id: int) -> None:
+    _run("DELETE FROM temp_actions WHERE id = ?", (action_id,))

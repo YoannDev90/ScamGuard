@@ -26,8 +26,10 @@ ACTION_CHOICES = [
     app_commands.Choice(name="Warn via DM", value="warn"),
     app_commands.Choice(name="Kick", value="kick"),
     app_commands.Choice(name="Ban", value="ban"),
+    app_commands.Choice(name="Temporary ban", value="tempban"),
     app_commands.Choice(name="Softban", value="softban"),
     app_commands.Choice(name="Timeout", value="timeout"),
+    app_commands.Choice(name="Quarantine", value="quarantine"),
     app_commands.Choice(name="Notify channel", value="notify_channel"),
     app_commands.Choice(name="Ping a role", value="notify_role"),
     app_commands.Choice(name="Notify user", value="notify_user"),
@@ -42,6 +44,7 @@ SETTINGS_TYPES: dict[str, type | tuple] = {
     "honeypot_channel_ids": list, "honeypot_score": int,
     "raid_mode_enabled": bool, "raid_join_threshold": int, "raid_join_window": int,
     "raid_slowmode_seconds": int, "raid_verification_level": str, "raid_cooldown_seconds": int,
+    "quarantine_role_id": (int, type(None)),
     "image_max_size": int, "image_download_timeout": int, "max_ocr_length": int,
     "qr_enabled": bool, "qr_score": int,
     "attachment_scan_enabled": bool, "suspicious_extensions": list, "archive_extensions": list,
@@ -342,6 +345,16 @@ class Config(commands.Cog, name="Config"):
         gc = get_guild_config(interaction.guild_id)
         gc.set("raid_mode_enabled", enabled)
         await interaction.followup.send(f"Raid mode {'enabled' if enabled else 'disabled'}.", ephemeral=True)
+
+    @config.command(name="quarantine", description="Set the quarantine role (omit to disable)")
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.describe(role="Role applied by the quarantine action")
+    async def config_quarantine(self, interaction: discord.Interaction, role: Optional[discord.Role] = None) -> None:
+        await interaction.response.defer(ephemeral=True)
+        gc = get_guild_config(interaction.guild_id)
+        gc.set("quarantine_role_id", role.id if role else None)
+        text = f"Quarantine role set to {role.mention}." if role else "Quarantine disabled."
+        await interaction.followup.send(text, ephemeral=True)
 
     # ── Actions ──────────────────────────────────────────────────────
 

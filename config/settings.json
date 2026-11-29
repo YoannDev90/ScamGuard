@@ -15,6 +15,7 @@
   "raid_slowmode_seconds": 30,
   "raid_verification_level": "high",
   "raid_cooldown_seconds": 600,
+  "quarantine_role_id": null,
   "image_max_size": 5242880,
   "image_download_timeout": 30,
   "supported_extensions": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"],

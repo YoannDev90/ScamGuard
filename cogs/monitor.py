@@ -9,8 +9,8 @@ from collections import OrderedDict
 
 import discord
 from discord import app_commands
-from discord.ext import commands
-from core.cases import create_case
+from discord.ext import commands, tasks
+from core.cases import create_case, delete_temp_action, due_temp_actions
 from core.config import get_guild_config
 from core.i18n import t
 from core.stats import get_stats
@@ -45,8 +45,28 @@ class Monitor(commands.Cog, name="Monitor"):
         self._joins: dict[int, list[float]] = {}
         self._last_raid: dict[int, float] = {}
 
+    async def cog_load(self) -> None:
+        self._temp_sweep.start()
+
     async def cog_unload(self) -> None:
+        self._temp_sweep.cancel()
         await self.detector.close()
+
+    @tasks.loop(seconds=60)
+    async def _temp_sweep(self) -> None:
+        for row in due_temp_actions(time.time()):
+            guild = self.bot.get_guild(row["guild_id"])
+            if guild is not None and row["action"] == "ban":
+                try:
+                    await guild.unban(discord.Object(id=row["user_id"]), reason="ScamGuard temporary ban expired")
+                    log.info("Tempban expired user=%d guild=%d", row["user_id"], guild.id)
+                except discord.HTTPException:
+                    pass
+            delete_temp_action(row["id"])
+
+    @_temp_sweep.before_loop
+    async def _before_temp_sweep(self) -> None:
+        await self.bot.wait_until_ready()
 
     def _clean_cooldowns(self) -> None:
         now = time.time()

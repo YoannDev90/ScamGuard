@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import datetime
 import logging
+import time
 from typing import Optional
 
 import discord
+from core.cases import add_temp_action
 from core.config import get_guild_config
 from core.i18n import t
 
@@ -54,8 +56,10 @@ _ACTION_PERMS: dict[str, discord.Permissions] = {
     "delete": discord.Permissions(manage_messages=True),
     "kick": discord.Permissions(kick_members=True),
     "ban": discord.Permissions(ban_members=True),
+    "tempban": discord.Permissions(ban_members=True),
     "softban": discord.Permissions(ban_members=True),
     "timeout": discord.Permissions(moderate_members=True),
+    "quarantine": discord.Permissions(manage_roles=True),
     "add_role": discord.Permissions(manage_roles=True),
     "remove_role": discord.Permissions(manage_roles=True),
 }
@@ -119,6 +123,12 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
                 await guild.ban(member, reason=reason, delete_message_seconds=0)
                 log.warning("Action: ban %d guild=%d", member.id, guild.id)
 
+            elif atype == "tempban":
+                duration = int(action.get("duration", 60))
+                await guild.ban(member, reason=reason, delete_message_seconds=0)
+                add_temp_action(guild.id, member.id, "ban", time.time() + duration * 60)
+                log.warning("Action: tempban %d (%d min) guild=%d", member.id, duration, guild.id)
+
             elif atype == "softban":
                 await guild.ban(member, reason=reason, delete_message_seconds=86400)
                 await guild.unban(member)
@@ -128,6 +138,15 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
                 duration = action.get("duration", 60)
                 await member.timeout(datetime.timedelta(minutes=duration), reason=reason)
                 log.info("Action: timeout %d (%d min) guild=%d", member.id, duration, guild.id)
+
+            elif atype == "quarantine":
+                role_id = action.get("role_id") or gc.get("quarantine_role_id")
+                role = guild.get_role(role_id) if role_id else None
+                if role:
+                    await member.edit(roles=[role], reason=reason)
+                    log.warning("Action: quarantine %d role=%s guild=%d", member.id, role.name, guild.id)
+                else:
+                    log.debug("Action: quarantine role %s not found guild=%d", role_id, guild.id)
 
             elif atype == "notify_channel":
                 channel_id = action.get("channel_id")
