@@ -12,11 +12,15 @@ Discord bot for crypto scam detection using **OCR**, **weighted keywords**, **us
 - URL checks: shorteners, suspect TLDs, IP-based, domain age (whois), whitelist
 - Discord invite checks: new guilds and small member counts
 - AI second opinion via litellm (optional, disabled by default)
-- Retroactive message scan (`/config scan`)
-- Detection statistics (`/config stats`)
-- Configurable actions (delete, warn, kick, ban, timeout, notify...)
+- Attachment scanning and streamed-download limits
+- Honeypot channels and automatic raid mode
+- Quarantine action with role snapshots, false-positive restore, temporary quarantine and `/case release`
+- Retroactive message scan (`/scan`)
+- Detection statistics (`/stats`)
+- Configurable actions (delete, warn, kick, ban, timeout, quarantine, notify...)
 - Batch cleanup across all channels on scam detection
 - Per-guild configuration with version history and rollback
+- French and English bot responses, with localized slash-command descriptions
 
 ## Quick Start
 
@@ -43,6 +47,9 @@ Complete configuration reference → **[CONFIG.md](CONFIG.md)**
 | `/config actions add <trigger> <type>` | Add auto-action |
 | `/config keywords list` | List detection keywords |
 | `/config channel` | Set alert channel |
+| `/config honeypot [channel]` | Set or clear the honeypot channel |
+| `/config raid <enabled>` | Enable or disable automatic raid mode |
+| `/config quarantine [role]` | Set or clear the quarantine role |
 | `/test-detect <id>` | Test detection on a message |
 | `/scan` | Scan recent messages |
 | `/stats` | Detection statistics |
@@ -50,14 +57,17 @@ Complete configuration reference → **[CONFIG.md](CONFIG.md)**
 | `/case list` | List recent cases |
 | `/case note <id> <text>` | Add a moderator note |
 | `/case close <id>` | Close a case |
+| `/case release <id>` | Lift quarantine and restore the member's roles |
+| `/case reopen <id>` | Reopen a closed case |
 | `/case appeal <id> <text>` | Appeal your own case (also works by DM) |
 | `/setup` | Interactive configuration wizard |
 | `/guide` | Overview and help |
 
 ## Web dashboard
 
-The optional dashboard shows per-guild stats, recent cases, case notes, logs and
-the most useful settings. It is disabled unless `DASHBOARD_TOKEN` is set.
+The optional dashboard shows per-guild stats, recent cases, case notes, logs,
+the most useful settings and an audit log. Case pages can release quarantine or
+reopen a case. It is disabled unless `DASHBOARD_TOKEN` is set.
 
 ```bash
 # .env
@@ -78,6 +88,18 @@ curl -H "Authorization: Bearer $DASHBOARD_TOKEN" http://127.0.0.1:8080/api/cases
 
 Do not expose the dashboard directly on the public internet: put it behind a
 TLS reverse proxy and keep the token secret.
+
+## Tests
+
+```bash
+pip install -r requirements-test.txt
+python -m pytest
+python -m ruff check .
+```
+
+The suite covers i18n parity, detection helpers, cases and quarantine
+snapshots, moderation actions, dashboard authentication/CSRF and config
+versioning. GitHub Actions runs it on Python 3.10 and 3.12.
 
 ## Requirements
 

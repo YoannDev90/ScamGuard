@@ -240,6 +240,8 @@ Prompts are in English. litellm handles routing based on the model prefix (`open
 | `/case list [status]` | List recent cases | manage_messages |
 | `/case note <id> <text>` | Add a moderator note | manage_messages |
 | `/case close <id>` | Close a case | manage_messages |
+| `/case release <id> [reason]` | Lift quarantine and restore roles | manage_messages |
+| `/case reopen <id>` | Reopen a closed case | manage_messages |
 | `/case appeal <id> <text>` | Appeal your own case (works by DM) | case owner |
 
 ### Config Management
@@ -282,6 +284,8 @@ Prompts are in English. litellm handles routing based on the model prefix (`open
 | `ban` | — | ban_members |
 | `softban` | — | ban_members |
 | `timeout` | duration (minutes) | moderate_members |
+| `tempban` | duration (minutes) | ban_members |
+| `quarantine` | role, duration (minutes, optional) | manage_roles |
 | `notify_channel` | channel | send_messages |
 | `notify_role` | role | send_messages |
 | `notify_user` | user | send_messages |
@@ -329,7 +333,7 @@ When a message is flagged, the bot executes all actions configured for the trigg
 
 Actions are executed on **every** flagged message. The `cooldown_seconds` only suppresses the **alert embed**, not the actions.
 
-Available action types: `delete`, `warn`, `kick`, `ban`, `tempban`, `softban`, `timeout`, `quarantine`, `notify_channel`, `notify_role`, `notify_user`, `add_role`, `remove_role`, `log`. `tempban` takes a `duration` in minutes and is automatically undone by a background sweep. `quarantine` snapshots the member's roles, moves them to `quarantine_role_id`, and removes their other roles; marking the alert as a false positive restores the snapshotted roles.
+Available action types: `delete`, `warn`, `kick`, `ban`, `tempban`, `softban`, `timeout`, `quarantine`, `notify_channel`, `notify_role`, `notify_user`, `add_role`, `remove_role`, `log`. `tempban` takes a `duration` in minutes and is automatically undone by a background sweep. `quarantine` snapshots the member's roles, moves them to `quarantine_role_id`, and removes their other roles; marking the alert as a false positive, running `/case release`, or reaching an optional `duration` restores the snapshotted roles.
 
 If `delete` is in the action list and the bot has `manage_messages` permission, it also **batch-cleans** recent messages from the same user across all channels.
 
