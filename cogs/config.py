@@ -1019,7 +1019,7 @@ class ConfigSetup(commands.Cog, name="Setup"):
 
     @app_commands.command(name="guide", description="Quick overview: what the bot does and how to use it")
     async def guide(self, interaction: discord.Interaction) -> None:
-        gc = get_guild_config(interaction.guild_id)
+        gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None
         embed = discord.Embed(
             title=t(gc, "core.guide.title"),
             colour=discord.Colour.blue(),

@@ -34,6 +34,7 @@ class Core(commands.Cog, name="Core"):
         await interaction.edit_original_response(content=None, embed=embed)
 
     @app_commands.command(name="test-detect", description="Analyze a message against keywords")
+    @app_commands.guild_only()
     @app_commands.describe(message_id="Message ID", channel="Channel (default: current)")
     async def test_detect(
         self,
@@ -109,6 +110,7 @@ class Core(commands.Cog, name="Core"):
     # ── Scan ─────────────────────────────────────────────────────────
 
     @app_commands.command(name="scan", description="Scan recent messages in a channel")
+    @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(
         channel="Channel to scan (default: current)",
