@@ -25,7 +25,7 @@ log = logging.getLogger("cogs.detection")
 
 _OCR_CACHE_DIR = Path("data/ocr_cache")
 _MEMO_OCR: dict[str, str] = {}
-# Cross-post tracker: {content_hash: [(channel_id, timestamp)]}
+# Cross-post tracker: {"{guild_id}:{user_id}:{content_hash}": [(channel_id, timestamp)]}
 _crosspost: dict[str, list[tuple[int, float]]] = {}
 # First-interaction tracker
 _seen_users: set[int] = set()
@@ -481,8 +481,10 @@ class Detector:
         min_ch = gc.get("signal_crosspost_min_channels", 2)
         if score_pp and window and message.content.strip():
             h = hashlib.sha256(message.content.strip().lower().encode()).hexdigest()[:16]
+            gid = message.guild.id if message.guild else 0
+            key = f"{gid}:{message.author.id}:{h}"
             ts = time.time()
-            entries = _crosspost.setdefault(h, [])
+            entries = _crosspost.setdefault(key, [])
             # Prune old
             entries[:] = [(cid, t) for cid, t in entries if ts - t < window]
             entries.append((message.channel.id, ts))
