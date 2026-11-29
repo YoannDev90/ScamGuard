@@ -271,6 +271,29 @@ class Detector:
             img = img.convert("RGB")
         return self.ocr.readtext(np.array(img))
 
+    def _decode_qr(self, data: bytes) -> list[str]:
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            return []
+        try:
+            img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if img is None:
+                return []
+            detector = cv2.QRCodeDetector()
+            try:
+                result = detector.detectAndDecodeMulti(img)
+                if result and result[0]:
+                    return [text for text in result[1] if text]
+            except (cv2.error, ValueError):
+                pass
+            text, _, _ = detector.detectAndDecode(img)
+            return [text] if text else []
+        except Exception as exc:
+            log.debug("QR decode failed: %s", exc)
+            return []
+
     # ── Banned image hashes (phash) ──────────────────────────────────
 
     def invalidate_banned_cache(self) -> None:
@@ -427,13 +450,16 @@ class Detector:
                 added += score
                 log.debug("Invite %s: %d members (+%d)", code, members, score)
 
-    async def _check_urls(self, message: discord.Message, gc: GuildConfig) -> list[tuple[str, int]]:
+    async def _check_urls(self, message: discord.Message, gc: GuildConfig, extra_text: str = "") -> list[tuple[str, int]]:
         """Check URLs for suspicious patterns, resolve shorteners, check domain age."""
         factors: list[tuple[str, int]] = []
-        if not message.content.strip():
+        text = message.content
+        if extra_text:
+            text = f"{text}\n{extra_text}"
+        if not text.strip():
             return factors
 
-        urls = _URL_RE.findall(message.content)
+        urls = _URL_RE.findall(text)
         if not urls:
             return factors
 
@@ -715,13 +741,14 @@ class Detector:
 
     async def analyze_message(self, message: discord.Message, gc: GuildConfig) -> dict:
         """Score message against guild keywords + OCR + banned image check."""
-        result = {"is_scam": False, "score": 0, "reason": "", "details": "", "ocr_text": "", "images": [], "factors": [], "image_flag": None}
+        result = {"is_scam": False, "score": 0, "reason": "", "details": "", "ocr_text": "", "qr_text": "", "images": [], "factors": [], "image_flag": None}
 
         all_text = (message.content.strip() + "\n") if message.content.strip() else ""
         urls = await self._get_image_urls(message, gc)
         max_size = gc.get("image_max_size", 5242880)
         dl_timeout = gc.get("image_download_timeout", 30)
         ocr_max = gc.get("max_ocr_length", 10000)
+        qr_texts: list[str] = []
 
         log.debug("analyze msg=%d guild=%d text_len=%d images=%d", message.id, message.guild.id if message.guild else 0, len(all_text.strip()), len(urls))
 
@@ -740,6 +767,20 @@ class Detector:
                 if text:
                     result["ocr_text"] += text + "\n"
                     all_text += text + "\n"
+
+            if gc.get("qr_enabled", True):
+                qr_tasks = [
+                    self.bot.loop.run_in_executor(None, self._decode_qr, d)
+                    for _, d in downloaded if d is not None
+                ]
+                qr_results = await asyncio.gather(*qr_tasks) if qr_tasks else []
+                for texts in qr_results:
+                    for text in texts:
+                        if text:
+                            qr_texts.append(text)
+                            all_text += text + "\n"
+                if qr_texts:
+                    result["qr_text"] = "\n".join(qr_texts)
 
             # Banned image check in parallel
             banned_tasks = [self.check_banned_image(d, gc) for _, d in downloaded if d is not None]
@@ -777,6 +818,12 @@ class Detector:
 
         log.debug("Keyword matches for msg=%d: %d/%d", message.id, matched, len(compiled))
 
+        if qr_texts:
+            qr_score = int(gc.get("qr_score", 5))
+            if qr_score:
+                factors.append(("qr_code", qr_score))
+                details.append(f"qr_code (+{qr_score})")
+
         if not message.content.strip() and result["ocr_text"] and factors:
             bonus = gc.get("no_text_bonus", 10)
             factors.append(("no_text", bonus))
@@ -788,8 +835,8 @@ class Detector:
             factors.append((name, s))
             details.append(f"{name} (+{s})")
 
-        # URL reputation checks
-        url_factors = await self._check_urls(message, gc)
+        # URL reputation checks (message text + decoded QR payloads)
+        url_factors = await self._check_urls(message, gc, "\n".join(qr_texts))
         for name, s in url_factors:
             factors.append((name, s))
             details.append(f"{name} (+{s})")

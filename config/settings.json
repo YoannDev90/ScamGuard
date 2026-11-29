@@ -11,6 +11,8 @@
   "supported_extensions": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"],
   "ocr_timeout": 30,
   "max_ocr_length": 10000,
+  "qr_enabled": true,
+  "qr_score": 5,
   "language": ["fr", "en"],
   "image_url_regex": "(https?://[^\\s]+\\.(?:png|jpg|jpeg|gif|webp))",
   "banned_images_dir": "banned_images",
