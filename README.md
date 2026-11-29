@@ -1,7 +1,7 @@
 # ScamGuard
 
 <p align="center">
-  <img src="assets/bot_banner.png" alt="ScamGuard banner">
+  <img src="assets/bot_banner.svg" alt="ScamGuard banner">
 </p>
 
 Discord bot for crypto scam detection using **OCR**, **weighted keywords**, **user behavioral signals**, **URL reputation**, and optional **AI second opinion**.
