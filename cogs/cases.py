@@ -133,9 +133,10 @@ class Cases(commands.Cog, name="Cases"):
     @case.command(name="appeal", description="Appeal a case you own")
     @app_commands.describe(case_id="Case number", message="Why should this case be reviewed?")
     async def case_appeal(self, interaction: discord.Interaction, case_id: int, message: str) -> None:
+        gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None
         record = get_case(case_id)
         if not record or (interaction.guild_id is not None and record["guild_id"] != interaction.guild_id):
-            await interaction.response.send_message("Case not found.", ephemeral=True)
+            await interaction.response.send_message(t(gc, "case.not_found"), ephemeral=True)
             return
         gc = get_guild_config(record["guild_id"])
         if record["user_id"] != interaction.user.id and not _can_moderate(interaction):
