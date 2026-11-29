@@ -36,6 +36,7 @@ ACTION_CHOICES = [
     app_commands.Choice(name="Log to channel", value="log"),
 ]
 SETTINGS_TYPES: dict[str, type | tuple] = {
+    "ui_language": str,
     "score_alert": int, "score_warn": int, "no_text_bonus": int,
     "message_min_length": int,
     "image_max_size": int, "image_download_timeout": int, "max_ocr_length": int,

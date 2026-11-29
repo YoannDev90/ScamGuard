@@ -10,6 +10,7 @@ from collections import OrderedDict
 import discord
 from discord.ext import commands
 from core.config import get_guild_config
+from core.i18n import t
 from core.stats import get_stats
 from cogs._detection import Detector
 from cogs._actions import execute_actions, _build_alert_embed
@@ -103,9 +104,9 @@ class Monitor(commands.Cog, name="Monitor"):
 
     async def _dm_author(self, message: discord.Message, gc) -> None:
         try:
-            text = gc.get("warn_message_default", "Votre message a été signalé.")
+            text = gc.get("warn_message_default") or t(gc, "warn.default")
             await message.author.send(
-                f"**{text}**\nServeur: {message.guild.name}\nSalon: {message.channel.mention}"
+                t(gc, "dm.body", text=text, server=message.guild.name, channel=message.channel.mention)
             )
             log.info("DM sent to %d guild=%d", message.author.id, message.guild.id)
         except discord.HTTPException:

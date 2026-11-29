@@ -8,6 +8,7 @@ from typing import Optional
 
 import discord
 from core.config import get_guild_config
+from core.i18n import t
 
 log = logging.getLogger("cogs.actions")
 
@@ -23,24 +24,23 @@ def _build_alert_embed(message: discord.Message, result: dict, gc=None, *, trigg
     threshold = gc.get("embed_dark_red_threshold", 70) if gc else 70
     colour = discord.Colour.dark_red() if score >= threshold else discord.Colour(scam_colour)
 
-    title = {"scam": "🚨 Scam detected", "suspicious": "⚠️ Suspicious message", "banned_image": "🛡️ Banned image detected"}.get(trigger, f"🚨 {trigger}")
+    title = t(gc, f"alert.{trigger}") if trigger in ("scam", "suspicious", "banned_image") else t(gc, "alert.generic", trigger=trigger)
 
     embed = discord.Embed(title=title, colour=colour, timestamp=discord.utils.utcnow())
-    embed.add_field(name="Author", value=message.author.mention, inline=True)
-    embed.add_field(name="Channel", value=message.channel.mention, inline=True)
+    embed.add_field(name=t(gc, "alert.author"), value=message.author.mention, inline=True)
+    embed.add_field(name=t(gc, "alert.channel"), value=message.channel.mention, inline=True)
 
     content = message.content
     if content:
-        embed.add_field(name="Message", value=f"```{content[:1000]}```", inline=False)
+        embed.add_field(name=t(gc, "alert.message"), value=f"```{content[:1000]}```", inline=False)
 
     if actions_taken:
-        labels = {"delete": "🗑️ Deleted", "warn": "✉️ DM warning", "kick": "👢 Kicked", "ban": "🔨 Banned", "softban": "🔨 Softbanned", "timeout": "⏰ Timed out", "notify_channel": "📢 Channel notified", "notify_role": "📢 Role pinged", "notify_user": "📢 User notified", "add_role": "➕ Role added", "remove_role": "➖ Role removed", "log": "📋 Logged"}
-        desc = "\n".join(f"- {labels.get(a, a)}" for a in actions_taken)
-        embed.add_field(name="Actions", value=desc, inline=False)
+        desc = "\n".join(f"- {t(gc, f'action.{a}')}" for a in actions_taken)
+        embed.add_field(name=t(gc, "alert.actions"), value=desc, inline=False)
 
     factors = result.get("factors", [])
     if factors:
-        embed.add_field(name="Reports", value="\n".join(f"- {f}" for f in factors), inline=False)
+        embed.add_field(name=t(gc, "alert.reports"), value="\n".join(f"- {f}" for f in factors), inline=False)
 
     embed.set_footer(text=f"ID: {message.id}")
     return embed
@@ -90,7 +90,7 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
         atype = action.get("type")
         if not _has_perm(guild, atype):
             log.warning("Action %s skipped: bot lacks permission guild=%d", atype, guild.id)
-            embed.add_field(name="⚠️ Action skipped", value=f"`{atype}` — bot needs `{atype}` permission", inline=False)
+            embed.add_field(name=t(gc, "alert.skipped"), value=t(gc, "alert.needs_perm", atype=atype), inline=False)
             continue
         try:
             if atype == "delete":
@@ -98,10 +98,10 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
                 log.info("Action: delete msg=%d guild=%d", message.id, guild.id)
 
             elif atype == "warn":
-                default_warn = gc.get("warn_message_default", "Votre message a été signalé.")
-                msg = action.get("message", default_warn)
+                default_warn = gc.get("warn_message_default") or t(gc, "warn.default")
+                msg = action.get("message") or default_warn
                 try:
-                    await member.send(f"**{msg}**\nServeur: {guild.name}\nSalon: {message.channel.mention}")
+                    await member.send(t(gc, "dm.body", text=msg, server=guild.name, channel=message.channel.mention))
                     log.info("Action: warn DM sent to %d", member.id)
                 except discord.Forbidden:
                     log.debug("Action: warn DM blocked for %d", member.id)
@@ -179,9 +179,9 @@ async def execute_actions(trigger: str, message: discord.Message, result: dict) 
 
         except discord.Forbidden:
             owner_id = guild.owner_id
-            reason = "user is guild owner" if member.id == owner_id else "bot lacks permissions"
+            reason = t(gc, "alert.reason.owner") if member.id == owner_id else t(gc, "alert.reason.perms")
             log.warning("Action %s failed for %d guild=%d: %s", atype, member.id, guild.id, reason)
-            embed.add_field(name="⚠️ Action failed", value=f"`{atype}` — {reason}", inline=False)
+            embed.add_field(name=t(gc, "alert.failed"), value=t(gc, "alert.action_failed", atype=atype, reason=reason), inline=False)
         except discord.HTTPException as exc:
             log.warning("Action %s: HTTP error %d: %s guild=%d", atype, member.id, exc, guild.id)
         except Exception as exc:

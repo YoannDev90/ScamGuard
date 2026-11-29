@@ -1,4 +1,5 @@
 {
+  "ui_language": "fr",
   "score_alert": 50,
   "score_warn": 30,
   "no_text_bonus": 10,
@@ -38,7 +39,7 @@
     "config": 3447003
   },
   "embed_dark_red_threshold": 70,
-  "warn_message_default": "Votre message a été signalé.",
+  "warn_message_default": "",
   "report_emoji": "👮",
   "report_score_bonus": 25,
   "enable_report": true,
