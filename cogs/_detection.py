@@ -11,10 +11,11 @@ import json
 import logging
 import os
 import re
+import socket
 import time
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import discord
@@ -41,12 +42,37 @@ _resolve_cache: dict[str, str | None] = {}
 _RESOLVE_TIMEOUT = 5
 _RESOLVE_MAX_REDIRECTS = 5
 _RESOLVE_CACHE_MAX = 1000
+_DOWNLOAD_MAX_REDIRECTS = 5
 # Session persistence
 _SESSION_DIR = Path("data/session")
 _SEEN_USERS_MAX = 10000
 _CROSSPOST_MAX = 1000
 _MEMO_OCR_MAX = 500
 _OCR_CACHE_MAX_FILES = 2000
+
+
+def _is_public_ip(addr: str) -> bool:
+    try:
+        return ipaddress.ip_address(addr).is_global
+    except ValueError:
+        return False
+
+
+async def _host_is_public(host: str, loop: asyncio.AbstractEventLoop) -> bool:
+    """True when every address a host resolves to is globally routable."""
+    if not host:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    try:
+        infos = await loop.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return False
+    if not infos:
+        return False
+    return all(_is_public_ip(info[4][0]) for info in infos)
 
 
 def _ocr_cache_key(data: bytes) -> str:
@@ -264,17 +290,44 @@ class Detector:
 
     # ── Image helpers ────────────────────────────────────────────────
 
-    async def _download(self, url: str, max_size: int = 5242880, timeout: int = 30) -> Optional[bytes]:
+    async def _is_safe_url(self, url: str) -> bool:
+        """Reject non-HTTP(S) URLs and hosts that resolve to non-public IPs."""
         try:
-            async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.read()
-                if len(data) > max_size:
-                    return None
-                return data
-        except (asyncio.TimeoutError, aiohttp.ClientError):
-            return None
+            parsed = urlparse(url)
+            host = parsed.hostname
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https") or not host:
+            return False
+        return await _host_is_public(host, self.bot.loop)
+
+    async def _download(self, url: str, max_size: int = 5242880, timeout: int = 30) -> Optional[bytes]:
+        current = url
+        for _ in range(_DOWNLOAD_MAX_REDIRECTS + 1):
+            if not await self._is_safe_url(current):
+                log.debug("Blocked non-public URL: %s", current)
+                return None
+            try:
+                async with self.session.get(
+                    current,
+                    timeout=aiohttp.ClientTimeout(total=timeout),
+                    allow_redirects=False,
+                ) as resp:
+                    if resp.status in (301, 302, 303, 307, 308):
+                        location = resp.headers.get("Location")
+                        if not location:
+                            return None
+                        current = urljoin(current, location)
+                        continue
+                    if resp.status != 200:
+                        return None
+                    data = await resp.read()
+                    if len(data) > max_size:
+                        return None
+                    return data
+            except (asyncio.TimeoutError, aiohttp.ClientError):
+                return None
+        return None
 
     async def _get_image_urls(self, msg: discord.Message, gc: GuildConfig) -> list[str]:
         exts = tuple(gc.get("supported_extensions", [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]))
@@ -400,16 +453,26 @@ class Detector:
         if cached is not None:
             return cached if cached else None
 
+        current = url
         try:
-            async with self.session.get(
-                url,
-                timeout=aiohttp.ClientTimeout(total=_RESOLVE_TIMEOUT),
-                allow_redirects=True,
-                max_redirects=_RESOLVE_MAX_REDIRECTS,
-            ) as resp:
-                final = str(resp.url)
-                _resolve_cache[url] = final if final != url else None
-                return _resolve_cache[url]
+            for _ in range(_RESOLVE_MAX_REDIRECTS + 1):
+                if not await self._is_safe_url(current):
+                    log.debug("Blocked non-public redirect: %s", current)
+                    _resolve_cache[url] = None
+                    return None
+                async with self.session.get(
+                    current,
+                    timeout=aiohttp.ClientTimeout(total=_RESOLVE_TIMEOUT),
+                    allow_redirects=False,
+                ) as resp:
+                    if resp.status not in (301, 302, 303, 307, 308):
+                        break
+                    location = resp.headers.get("Location")
+                    if not location:
+                        break
+                    current = urljoin(current, location)
+            _resolve_cache[url] = current if current != url else None
+            return _resolve_cache[url]
         except Exception:
             log.debug("URL resolve failed for %s", url)
             _resolve_cache[url] = None
