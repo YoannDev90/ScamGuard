@@ -13,7 +13,7 @@ from core.i18n import t
 log = logging.getLogger("cogs.actions")
 
 
-def _build_alert_embed(message: discord.Message, result: dict, gc=None, *, trigger: str = "alert", actions_taken: list[str] | None = None) -> discord.Embed:
+def _build_alert_embed(message: discord.Message, result: dict, gc=None, *, trigger: str = "alert", actions_taken: list[str] | None = None, case_id: int | None = None) -> discord.Embed:
     """Simple alert embed — message content, actions, user, reports."""
     score = result.get("score", 0)
     if gc is None:
@@ -34,6 +34,9 @@ def _build_alert_embed(message: discord.Message, result: dict, gc=None, *, trigg
     if content:
         embed.add_field(name=t(gc, "alert.message"), value=f"```{content[:1000]}```", inline=False)
 
+    if case_id:
+        embed.add_field(name=t(gc, "case.label"), value=f"#{case_id}", inline=True)
+
     if actions_taken:
         desc = "\n".join(f"- {t(gc, f'action.{a}')}" for a in actions_taken)
         embed.add_field(name=t(gc, "alert.actions"), value=desc, inline=False)
@@ -43,7 +46,7 @@ def _build_alert_embed(message: discord.Message, result: dict, gc=None, *, trigg
         embed.add_field(name=t(gc, "alert.reports"), value="\n".join(f"- {f}" for f in factors), inline=False)
 
     action_codes = ",".join(actions_taken or [])
-    embed.set_footer(text=f"ID: {message.id} | user:{message.author.id} | actions:{action_codes}")
+    embed.set_footer(text=f"ID: {message.id} | user:{message.author.id} | actions:{action_codes} | case:{case_id or 0}")
     return embed
 
 

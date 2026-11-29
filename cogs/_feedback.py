@@ -6,13 +6,14 @@ import logging
 import re
 
 import discord
+from core.cases import set_status
 from core.config import get_guild_config
 from core.i18n import t
 from core.stats import get_stats
 
 log = logging.getLogger("cogs.feedback")
 
-_FOOTER_RE = re.compile(r"user:(\d+) \| actions:([a-z_,]*)")
+_FOOTER_RE = re.compile(r"user:(\d+) \| actions:([a-z_,]*)(?: \| case:(\d+))?")
 
 
 class FeedbackView(discord.ui.View):
@@ -42,6 +43,9 @@ class FeedbackView(discord.ui.View):
         stats = get_stats(interaction.guild_id)
         stats.increment_feedback_confirmed()
         stats.flush()
+        case_id = self._case_id(interaction)
+        if case_id:
+            set_status(case_id, "confirmed")
         log.info("Feedback confirmed guild=%d alert=%d by=%d", interaction.guild_id, interaction.message.id, interaction.user.id)
         await interaction.response.edit_message(view=FeedbackView(disabled=True))
         await interaction.followup.send(t(gc, "feedback.confirmed"), ephemeral=True)
@@ -56,10 +60,21 @@ class FeedbackView(discord.ui.View):
         stats = get_stats(interaction.guild_id)
         stats.increment_feedback_false_positive()
         stats.flush()
+        case_id = self._case_id(interaction)
+        if case_id:
+            set_status(case_id, "false_positive")
         await self._undo(interaction, gc)
         log.info("Feedback false positive guild=%d alert=%d by=%d", interaction.guild_id, interaction.message.id, interaction.user.id)
         await interaction.response.edit_message(view=FeedbackView(disabled=True))
         await interaction.followup.send(t(gc, "feedback.false_positive_done"), ephemeral=True)
+
+    def _case_id(self, interaction: discord.Interaction) -> int | None:
+        if not interaction.message.embeds:
+            return None
+        match = _FOOTER_RE.search(interaction.message.embeds[0].footer.text or "")
+        if not match or not match.group(3):
+            return None
+        return int(match.group(3))
 
     async def _undo(self, interaction: discord.Interaction, gc) -> None:
         if not interaction.guild or not interaction.message.embeds:

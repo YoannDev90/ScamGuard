@@ -10,6 +10,7 @@ from collections import OrderedDict
 import discord
 from discord import app_commands
 from discord.ext import commands
+from core.cases import create_case
 from core.config import get_guild_config
 from core.i18n import t
 from core.stats import get_stats
@@ -97,13 +98,13 @@ class Monitor(commands.Cog, name="Monitor"):
             target = next((c for c in guild.text_channels if c.name in names), None)
         return target
 
-    async def _send_alert(self, message: discord.Message, result: dict, gc, actions_taken: list[str] | None = None) -> None:
+    async def _send_alert(self, message: discord.Message, result: dict, gc, actions_taken: list[str] | None = None, case_id: int | None = None) -> None:
         target = self._alert_target(message.guild, gc)
         if not target:
             return
 
         trigger = "banned_image" if result.get("image_flag") else ("scam" if result.get("is_scam") else "suspicious")
-        embed = _build_alert_embed(message, result, gc, trigger=trigger, actions_taken=actions_taken)
+        embed = _build_alert_embed(message, result, gc, trigger=trigger, actions_taken=actions_taken, case_id=case_id)
 
         ping = ""
         ping_role = gc.get("ping_role_id")
@@ -297,6 +298,21 @@ class Monitor(commands.Cog, name="Monitor"):
                 except discord.HTTPException:
                     log.debug("Auto-delete failed msg=%d guild=%d", message.id, gid)
 
+        case_id = None
+        if is_scam or executed_actions:
+            try:
+                case_id = create_case(
+                    gid,
+                    uid,
+                    message_id=message.id,
+                    channel_id=cid,
+                    score=result["score"],
+                    reason=result.get("reason", ""),
+                    actions=executed_actions,
+                )
+            except Exception:
+                log.exception("Case creation failed guild=%d msg=%d", gid, message.id)
+
         sm.flush()
         self._cooldowns[uid] = now
         self._clean_cooldowns()
@@ -306,7 +322,7 @@ class Monitor(commands.Cog, name="Monitor"):
         if not on_cooldown:
             if gc.get("dm_author_on_alert", False) and "warn" not in action_types:
                 await self._dm_author(message, gc)
-            await self._send_alert(message, result, gc, actions_taken=executed_actions)
+            await self._send_alert(message, result, gc, actions_taken=executed_actions, case_id=case_id)
         else:
             log.debug("Alert skip (cooldown) user=%d msg=%d", uid, message.id)
 
@@ -377,7 +393,20 @@ class Monitor(commands.Cog, name="Monitor"):
                 executed = await execute_actions("scam", message, result) or []
             else:
                 log.info("Report by non-moderator: actions skipped msg=%d", message.id)
-            await self._send_alert(message, result, gc, actions_taken=executed)
+            case_id = None
+            try:
+                case_id = create_case(
+                    message.guild.id,
+                    message.author.id,
+                    message_id=message.id,
+                    channel_id=message.channel.id,
+                    score=result["score"],
+                    reason=result.get("reason", ""),
+                    actions=executed,
+                )
+            except Exception:
+                log.exception("Case creation failed for report msg=%d", message.id)
+            await self._send_alert(message, result, gc, actions_taken=executed, case_id=case_id)
         else:
             log.info("Report: msg=%d score=%d (under threshold)", message.id, result["score"])
         return result
