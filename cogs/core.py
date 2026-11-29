@@ -35,7 +35,10 @@ class Core(commands.Cog, name="Core"):
 
     @app_commands.command(name="test-detect", description=app_commands.locale_str("Analyze a message against keywords"))
     @app_commands.guild_only()
-    @app_commands.describe(message_id="Message ID", channel="Channel (default: current)")
+    @app_commands.describe(
+        message_id=app_commands.locale_str("Message ID"),
+        channel=app_commands.locale_str("Channel (default: current)"),
+    )
     async def test_detect(
         self,
         interaction: discord.Interaction,
@@ -113,8 +116,8 @@ class Core(commands.Cog, name="Core"):
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(
-        channel="Channel to scan (default: current)",
-        limit="Number of messages to scan (max 200, default 50)",
+        channel=app_commands.locale_str("Channel to scan (default: current)"),
+        limit=app_commands.locale_str("Number of messages to scan (max 200, default 50)"),
     )
     async def scan(
         self,

@@ -47,3 +47,11 @@ async def test_command_descriptions_are_translated_in_french() -> None:
     assert await translator.translate(description, Locale.french, None) == "Afficher un dossier"
     assert await translator.translate(description, Locale.american_english, None) is None
     assert await translator.translate(app_commands.locale_str("Unknown"), Locale.french, None) is None
+
+
+async def test_parameter_descriptions_are_translated_in_french() -> None:
+    translator = ScamGuardTranslator()
+    description = app_commands.locale_str("Case number")
+
+    assert await translator.translate(description, Locale.french, None) == "Numéro du dossier"
+    assert await translator.translate(description, Locale.american_english, None) is None

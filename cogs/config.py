@@ -312,7 +312,9 @@ class Config(commands.Cog, name="Config"):
 
     @config.command(name="channel", description=app_commands.locale_str("Set the alert/log channel (quick setup)"))
     @app_commands.default_permissions(manage_guild=True)
-    @app_commands.describe(channel="Channel for alerts and logs (default: this channel)")
+    @app_commands.describe(
+        channel=app_commands.locale_str("Channel for alerts and logs (default: this channel)")
+    )
     async def config_channel(
         self,
         interaction: discord.Interaction,
@@ -334,7 +336,9 @@ class Config(commands.Cog, name="Config"):
 
     @config.command(name="honeypot", description=app_commands.locale_str("Set the honeypot channel (omit to disable)"))
     @app_commands.default_permissions(manage_guild=True)
-    @app_commands.describe(channel="Channel where any message is treated as a scam")
+    @app_commands.describe(
+        channel=app_commands.locale_str("Channel where any message is treated as a scam")
+    )
     async def config_honeypot(
         self,
         interaction: discord.Interaction,
@@ -351,7 +355,9 @@ class Config(commands.Cog, name="Config"):
 
     @config.command(name="raid", description=app_commands.locale_str("Enable or disable automatic raid mode"))
     @app_commands.default_permissions(manage_guild=True)
-    @app_commands.describe(enabled="Turn automatic raid mode on or off")
+    @app_commands.describe(
+        enabled=app_commands.locale_str("Turn automatic raid mode on or off")
+    )
     async def config_raid(self, interaction: discord.Interaction, enabled: bool) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
@@ -361,7 +367,9 @@ class Config(commands.Cog, name="Config"):
 
     @config.command(name="quarantine", description=app_commands.locale_str("Set the quarantine role (omit to disable)"))
     @app_commands.default_permissions(manage_guild=True)
-    @app_commands.describe(role="Role applied by the quarantine action")
+    @app_commands.describe(
+        role=app_commands.locale_str("Role applied by the quarantine action")
+    )
     async def config_quarantine(self, interaction: discord.Interaction, role: Optional[discord.Role] = None) -> None:
         await interaction.response.defer(ephemeral=True)
         gc = get_guild_config(interaction.guild_id)
@@ -394,13 +402,13 @@ class Config(commands.Cog, name="Config"):
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.choices(trigger=TRIGGER_CHOICES, action=ACTION_CHOICES)
     @app_commands.describe(
-        trigger="Trigger level",
-        action="Action type",
-        channel="Channel (notify_channel, log)",
-        role="Role (notify_role, add_role, remove_role)",
-        user="User (notify_user)",
-        duration="Minutes (timeout, tempban, quarantine)",
-        message="Custom text (warn)",
+        trigger=app_commands.locale_str("Trigger level"),
+        action=app_commands.locale_str("Action type"),
+        channel=app_commands.locale_str("Channel (notify_channel, log)"),
+        role=app_commands.locale_str("Role (notify_role, add_role, remove_role)"),
+        user=app_commands.locale_str("User (notify_user)"),
+        duration=app_commands.locale_str("Minutes (timeout, tempban, quarantine)"),
+        message=app_commands.locale_str("Custom text (warn)"),
     )
     async def config_actions_add(
         self,
@@ -681,9 +689,9 @@ class Config(commands.Cog, name="Config"):
     @config.command(name="banned-add", description=app_commands.locale_str("Add a banned image (phash) by upload or URL"))
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(
-        image="Upload the image file",
-        url="Or paste an image URL",
-        name="Optional file name (default: timestamp)",
+        image=app_commands.locale_str("Upload the image file"),
+        url=app_commands.locale_str("Or paste an image URL"),
+        name=app_commands.locale_str("Optional file name (default: timestamp)"),
     )
     async def config_banned_add(
         self,

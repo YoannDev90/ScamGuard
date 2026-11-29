@@ -71,7 +71,9 @@ class Cases(commands.Cog, name="Cases"):
 
     @case.command(name="view", description=app_commands.locale_str("Show a case"))
     @app_commands.guild_only()
-    @app_commands.describe(case_id="Case number")
+    @app_commands.describe(
+        case_id=app_commands.locale_str("Case number")
+    )
     async def case_view(self, interaction: discord.Interaction, case_id: int) -> None:
         gc = get_guild_config(interaction.guild_id)
         if not _can_moderate(interaction):
@@ -86,7 +88,9 @@ class Cases(commands.Cog, name="Cases"):
     @case.command(name="list", description=app_commands.locale_str("List recent cases"))
     @app_commands.guild_only()
     @app_commands.choices(status=STATUS_CHOICES)
-    @app_commands.describe(status="Filter by status")
+    @app_commands.describe(
+        status=app_commands.locale_str("Filter by status")
+    )
     async def case_list(self, interaction: discord.Interaction, status: Optional[str] = None) -> None:
         gc = get_guild_config(interaction.guild_id)
         if not _can_moderate(interaction):
@@ -103,7 +107,10 @@ class Cases(commands.Cog, name="Cases"):
 
     @case.command(name="note", description=app_commands.locale_str("Add a moderator note to a case"))
     @app_commands.guild_only()
-    @app_commands.describe(case_id="Case number", note="Note text")
+    @app_commands.describe(
+        case_id=app_commands.locale_str("Case number"),
+        note=app_commands.locale_str("Note text"),
+    )
     async def case_note(self, interaction: discord.Interaction, case_id: int, note: str) -> None:
         gc = get_guild_config(interaction.guild_id)
         if not _can_moderate(interaction):
@@ -119,7 +126,9 @@ class Cases(commands.Cog, name="Cases"):
 
     @case.command(name="close", description=app_commands.locale_str("Close a case"))
     @app_commands.guild_only()
-    @app_commands.describe(case_id="Case number")
+    @app_commands.describe(
+        case_id=app_commands.locale_str("Case number")
+    )
     async def case_close(self, interaction: discord.Interaction, case_id: int) -> None:
         gc = get_guild_config(interaction.guild_id)
         if not _can_moderate(interaction):
@@ -135,7 +144,10 @@ class Cases(commands.Cog, name="Cases"):
 
     @case.command(name="release", description=app_commands.locale_str("Lift quarantine and restore roles"))
     @app_commands.guild_only()
-    @app_commands.describe(case_id="Case number", reason="Optional audit reason")
+    @app_commands.describe(
+        case_id=app_commands.locale_str("Case number"),
+        reason=app_commands.locale_str("Optional audit reason"),
+    )
     async def case_release(
         self,
         interaction: discord.Interaction,
@@ -173,7 +185,9 @@ class Cases(commands.Cog, name="Cases"):
 
     @case.command(name="reopen", description=app_commands.locale_str("Reopen a closed case"))
     @app_commands.guild_only()
-    @app_commands.describe(case_id="Case number")
+    @app_commands.describe(
+        case_id=app_commands.locale_str("Case number")
+    )
     async def case_reopen(self, interaction: discord.Interaction, case_id: int) -> None:
         gc = get_guild_config(interaction.guild_id)
         if not _can_moderate(interaction):
@@ -188,7 +202,10 @@ class Cases(commands.Cog, name="Cases"):
         await interaction.followup.send(t(gc, "case.reopened", case_id=case_id), ephemeral=True)
 
     @case.command(name="appeal", description=app_commands.locale_str("Appeal a case you own"))
-    @app_commands.describe(case_id="Case number", message="Why should this case be reviewed?")
+    @app_commands.describe(
+        case_id=app_commands.locale_str("Case number"),
+        message=app_commands.locale_str("Why should this case be reviewed?"),
+    )
     async def case_appeal(self, interaction: discord.Interaction, case_id: int, message: str) -> None:
         gc = get_guild_config(interaction.guild_id) if interaction.guild_id else None
         record = get_case(case_id)
