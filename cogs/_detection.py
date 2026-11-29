@@ -39,6 +39,10 @@ _INVITE_RE = re.compile(r"https?://(?:www\.)?(?:discord\.gg|discord(?:app)?\.com
 _invite_cache: dict[str, tuple[dict | None, float]] = {}
 _INVITE_CACHE_TTL = 3600
 _INVITE_CACHE_MAX = 500
+# VirusTotal hash cache: sha256 -> (score, timestamp)
+_vt_cache: dict[str, tuple[int, float]] = {}
+_VT_CACHE_TTL = 3600
+_VT_CACHE_MAX = 500
 # Obfuscation handling: invisible separators, lookalike scripts, spaced letters
 _INVISIBLE_RE = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 _CONFUSABLES = str.maketrans({
@@ -293,6 +297,83 @@ class Detector:
         except Exception as exc:
             log.debug("QR decode failed: %s", exc)
             return []
+
+    async def _check_attachments(self, message: discord.Message, gc: GuildConfig) -> list[tuple[str, int]]:
+        """Score suspicious non-image attachments and optionally check hashes on VirusTotal."""
+        if not gc.get("attachment_scan_enabled", True):
+            return []
+        suspicious = {e.lower() for e in gc.get("suspicious_extensions", [])}
+        archives = {e.lower() for e in gc.get("archive_extensions", [])}
+        max_total = int(gc.get("attachment_max_score", 40))
+        factors: list[tuple[str, int]] = []
+        seen: set[str] = set()
+        total = 0
+        for att in message.attachments:
+            ext = Path(att.filename.lower()).suffix
+            if ext in seen:
+                continue
+            if ext in suspicious:
+                score = min(int(gc.get("attachment_score", 30)), max_total - total)
+                label = f"attachment_{ext.lstrip('.')}"
+            elif ext in archives:
+                score = min(int(gc.get("archive_score", 10)), max_total - total)
+                label = f"archive_{ext.lstrip('.')}"
+            else:
+                continue
+            if score <= 0:
+                break
+            seen.add(ext)
+            factors.append((label, score))
+            total += score
+            log.debug("Attachment %s in msg=%d (+%d)", ext, message.id, score)
+            if total >= max_total:
+                break
+
+        if gc.get("virustotal_enabled", False) and os.environ.get("VIRUSTOTAL_API_KEY"):
+            max_size = int(gc.get("attachment_max_size", 33554432))
+            for att in message.attachments[:3]:
+                if att.size > max_size:
+                    continue
+                try:
+                    data = await att.read()
+                except discord.HTTPException:
+                    continue
+                digest = hashlib.sha256(data).hexdigest()
+                score = await self._virustotal_check(digest, gc)
+                if score:
+                    factors.append((f"virustotal_{digest[:8]}", score))
+        return factors
+
+    async def _virustotal_check(self, digest: str, gc: GuildConfig) -> int:
+        key = os.environ.get("VIRUSTOTAL_API_KEY")
+        if not key:
+            return 0
+        now = time.time()
+        cached = _vt_cache.get(digest)
+        if cached is not None and now - cached[1] < _VT_CACHE_TTL:
+            return cached[0]
+        score = 0
+        try:
+            async with self.session.get(
+                f"https://www.virustotal.com/api/v3/files/{digest}",
+                headers={"x-apikey": key},
+            ) as resp:
+                if resp.status == 200:
+                    payload = await resp.json()
+                    stats = payload.get("data", {}).get("attributes", {}).get("last_analysis_stats", {})
+                    if stats.get("malicious", 0) or stats.get("suspicious", 0):
+                        score = int(gc.get("virustotal_score", 50))
+                        log.warning("VirusTotal flagged %s", digest[:12])
+                elif resp.status == 404:
+                    pass
+                else:
+                    return 0
+        except (aiohttp.ClientError, ValueError):
+            return 0
+        _vt_cache[digest] = (score, now)
+        while len(_vt_cache) > _VT_CACHE_MAX:
+            _vt_cache.pop(next(iter(_vt_cache)))
+        return score
 
     # ── Banned image hashes (phash) ──────────────────────────────────
 
@@ -795,16 +876,17 @@ class Detector:
                 )
                 log.warning("Banned image msg=%d matched=%s sim=%s", message.id, match["matched"], match["similarity"])
 
+        attachment_factors = await self._check_attachments(message, gc)
         all_text = all_text.strip()
-        if not all_text:
+        if not all_text and not attachment_factors:
             return result
 
         # Keyword matching (case-insensitive substring, de-obfuscated)
         normalized_text = normalize_text(all_text)
         all_lower = normalized_text.lower()
         leet_lower = all_lower.translate(_LEET)
-        factors: list[tuple[str, int]] = []
-        details: list[str] = []
+        factors: list[tuple[str, int]] = list(attachment_factors)
+        details: list[str] = [f"{n} (+{s})" for n, s in attachment_factors]
         matched = 0
 
         compiled = gc.get_compiled_keywords()

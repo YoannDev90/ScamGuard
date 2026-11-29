@@ -40,6 +40,10 @@ SETTINGS_TYPES: dict[str, type | tuple] = {
     "score_alert": int, "score_warn": int, "no_text_bonus": int,
     "message_min_length": int,
     "image_max_size": int, "image_download_timeout": int, "max_ocr_length": int,
+    "qr_enabled": bool, "qr_score": int,
+    "attachment_scan_enabled": bool, "suspicious_extensions": list, "archive_extensions": list,
+    "attachment_score": int, "archive_score": int, "attachment_max_score": int, "attachment_max_size": int,
+    "virustotal_enabled": bool, "virustotal_score": int,
     "language": list, "banned_images_threshold": int, "banned_images_score": int,
     "banned_images_dir": str,
     "log_channel_names": list, "alert_channel_id": (int, type(None)), "ping_role_id": (int, type(None)),
@@ -55,6 +59,8 @@ SETTINGS_TYPES: dict[str, type | tuple] = {
     "url_shorteners": list, "suspect_tlds": list, "trusted_domains": list,
     "url_new_domain_days": int, "url_new_domain_score": int,
     "url_shortener_score": int, "url_ip_score": int, "url_suspect_tld_score": int, "url_max_score": int,
+    "invite_check_enabled": bool, "invite_new_server_days": int, "invite_new_server_score": int,
+    "invite_small_server_members": int, "invite_small_server_score": int, "invite_max_score": int,
     "ai_enabled": bool, "ai_model": str, "ai_score_bonus": int,
 }
 
