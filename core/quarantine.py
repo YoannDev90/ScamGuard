@@ -12,8 +12,18 @@ from core.config import get_guild_config
 log = logging.getLogger("core.quarantine")
 
 
-async def restore_quarantine(guild: discord.Guild, member: discord.Member, *, reason: str, gc=None) -> bool:
-    """Remove the quarantine role and restore the member's previous roles."""
+async def restore_quarantine(
+    guild: discord.Guild,
+    member: discord.Member,
+    *,
+    reason: str,
+    gc=None,
+) -> bool | None:
+    """Remove the quarantine role and restore roles.
+
+    Returns True when roles changed, False on a transient Discord error, and
+    None when the member was not quarantined.
+    """
     snapshot = get_quarantine_snapshot(guild.id, member.id)
     if snapshot:
         quarantine_role = guild.get_role(snapshot["quarantine_role_id"]) if snapshot["quarantine_role_id"] else None
@@ -40,7 +50,7 @@ async def restore_quarantine(guild: discord.Guild, member: discord.Member, *, re
     role_id = gc.get("quarantine_role_id")
     role = guild.get_role(role_id) if role_id else None
     if role is None:
-        return False
+        return None
     try:
         await member.remove_roles(role, reason=reason)
     except discord.HTTPException:

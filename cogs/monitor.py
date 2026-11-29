@@ -74,7 +74,14 @@ class Monitor(commands.Cog, name="Monitor"):
                     except discord.HTTPException:
                         member = None
                 if member is not None:
-                    await restore_quarantine(guild, member, reason="ScamGuard temporary quarantine expired")
+                    restored = await restore_quarantine(
+                        guild,
+                        member,
+                        reason="ScamGuard temporary quarantine expired",
+                    )
+                    if restored is False:
+                        log.warning("Temporary quarantine restore failed user=%d guild=%d", row["user_id"], guild.id)
+                        continue
                     log.info("Temporary quarantine expired user=%d guild=%d", row["user_id"], guild.id)
             delete_temp_action(row["id"])
 

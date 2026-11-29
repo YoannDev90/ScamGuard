@@ -360,7 +360,7 @@ class DashboardServer:
                 reason="ScamGuard dashboard release",
                 gc=get_guild_config(guild.id),
             )
-            if not restored:
+            if restored is not True:
                 return web.Response(text="No active quarantine", status=409)
             set_status(case_id, "released")
             add_audit(guild.id, "dashboard", "case.release", f"case #{case_id}")

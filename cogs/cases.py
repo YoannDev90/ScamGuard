@@ -165,7 +165,7 @@ class Cases(commands.Cog, name="Cases"):
             return
         audit_reason = f"ScamGuard release by {interaction.user} ({reason or 'manual'})"
         restored = await restore_quarantine(guild, member, reason=audit_reason, gc=gc)
-        if not restored:
+        if restored is not True:
             await interaction.followup.send(t(gc, "case.release_nothing"), ephemeral=True)
             return
         set_status(case_id, "released")

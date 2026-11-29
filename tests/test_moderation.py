@@ -249,6 +249,33 @@ async def test_quarantine_sweep_restores_member(monkeypatch) -> None:
     assert deleted == [8]
 
 
+async def test_quarantine_sweep_keeps_row_when_restore_fails(monkeypatch) -> None:
+    deleted: list[int] = []
+
+    class Guild:
+        id = 10
+
+        def get_member(self, _user_id):
+            return "member"
+
+    async def fake_restore(guild, member, *, reason):
+        return False
+
+    monkeypatch.setattr(
+        monitor_module,
+        "due_temp_actions",
+        lambda _now: [{"id": 9, "guild_id": 10, "user_id": 20, "action": "quarantine"}],
+    )
+    monkeypatch.setattr(monitor_module, "restore_quarantine", fake_restore)
+    monkeypatch.setattr(monitor_module, "delete_temp_action", deleted.append)
+
+    monitor = Monitor.__new__(Monitor)
+    monitor.bot = type("Bot", (), {"get_guild": lambda _self, _gid: Guild()})()
+
+    await Monitor._temp_sweep.coro(monitor)
+    assert deleted == []
+
+
 async def test_quarantine_action_discards_snapshot_when_edit_fails(monkeypatch) -> None:
     roles = {1: RoleStub(1), 11: RoleStub(11), 99: RoleStub(99)}
     member = MemberStub(roles=[roles[1], roles[11]], fail_edit=True)
