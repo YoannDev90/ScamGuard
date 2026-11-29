@@ -6,7 +6,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from core.cases import create_case, get_case, list_audit, save_quarantine_snapshot
 from core.config import get_guild_config
-from core.dashboard import DashboardServer
+from core.dashboard import DashboardServer, _parse_dashboard_users
 
 
 class BotStub:
@@ -106,7 +106,38 @@ async def test_settings_post_requires_csrf_and_saves_values() -> None:
         assert gc.get("ui_language") == "en"
         audit = list_audit(10)
         assert audit[0]["action"] == "settings.update"
+        assert audit[0]["actor"] == "dashboard"
         assert "score_alert" in audit[0]["details"]
+    finally:
+        await client.close()
+
+
+def test_dashboard_users_parser() -> None:
+    assert _parse_dashboard_users("alice:token-a, bob:token-b, broken") == {
+        "alice": "token-a",
+        "bob": "token-b",
+    }
+
+
+async def test_named_token_is_recorded_as_audit_actor() -> None:
+    server = DashboardServer(BotStub(), "", users={"alice": "alice-token"})
+    client = await _client(server)
+    try:
+        response = await client.post("/login", data={"token": "alice-token"}, allow_redirects=False)
+        assert response.status == 302
+        session_cookie = next(cookie for cookie in client.session.cookie_jar if cookie.key == "sg_session")
+        csrf = server._sessions[session_cookie.value]["csrf"]
+
+        response = await client.post(
+            "/settings?guild_id=10",
+            data={"csrf": csrf, "score_alert": "66"},
+            allow_redirects=False,
+        )
+        assert response.status == 302
+        assert list_audit(10)[0]["actor"] == "alice"
+
+        response = await client.get("/api/stats", headers={"Authorization": "Bearer alice-token"})
+        assert response.status == 200
     finally:
         await client.close()
 

@@ -70,10 +70,29 @@ def _esc(value) -> str:
     return html.escape(str(value), quote=True)
 
 
+def _parse_dashboard_users(raw: str) -> dict[str, str]:
+    """Parse DASHBOARD_USERS as ``name:token,name2:token2``."""
+    users: dict[str, str] = {}
+    for part in raw.split(","):
+        name, separator, token = part.partition(":")
+        name, token = name.strip(), token.strip()
+        if separator and name and token:
+            users[name] = token
+    return users
+
+
 class DashboardServer:
-    def __init__(self, bot, token: str, host: str = "127.0.0.1", port: int = 8080) -> None:
+    def __init__(
+        self,
+        bot,
+        token: str,
+        host: str = "127.0.0.1",
+        port: int = 8080,
+        users: dict[str, str] | None = None,
+    ) -> None:
         self.bot = bot
         self.token = token
+        self.users = users or {}
         self.host = host
         self.port = port
         self._sessions: dict[str, dict] = {}
@@ -93,9 +112,23 @@ class DashboardServer:
             return None
         return session
 
-    def _new_session(self) -> str:
+    def _authenticate(self, token: str) -> str | None:
+        if not token:
+            return None
+        for name, candidate in self.users.items():
+            if hmac.compare_digest(token, candidate):
+                return name
+        if self.token and hmac.compare_digest(token, self.token):
+            return "dashboard"
+        return None
+
+    def _new_session(self, actor: str) -> str:
         sid = secrets.token_urlsafe(32)
-        self._sessions[sid] = {"expires": time.time() + SESSION_TTL, "csrf": secrets.token_urlsafe(32)}
+        self._sessions[sid] = {
+            "expires": time.time() + SESSION_TTL,
+            "csrf": secrets.token_urlsafe(32),
+            "actor": actor,
+        }
         return sid
 
     def _api_authorized(self, request: web.Request) -> bool:
@@ -103,7 +136,7 @@ class DashboardServer:
             return True
         auth = request.headers.get("Authorization", "")
         if auth.startswith("Bearer "):
-            return hmac.compare_digest(auth[7:], self.token)
+            return self._authenticate(auth[7:]) is not None
         return False
 
     def _rate_limited(self, ip: str) -> bool:
@@ -210,14 +243,15 @@ class DashboardServer:
             return self._html(self._login_page("Too many attempts. Try again later."), status=429)
         data = await request.post()
         token = str(data.get("token", ""))
-        if not hmac.compare_digest(token, self.token):
+        actor = self._authenticate(token)
+        if actor is None:
             self._record_failure(ip)
             return self._html(self._login_page("Invalid token."), status=401)
         self._failures.pop(ip, None)
         response = web.HTTPFound("/")
         response.set_cookie(
             SESSION_COOKIE,
-            self._new_session(),
+            self._new_session(actor),
             httponly=True,
             samesite="Strict",
             secure=request.secure,
@@ -363,10 +397,10 @@ class DashboardServer:
             if restored is not True:
                 return web.Response(text="No active quarantine", status=409)
             set_status(case_id, "released")
-            add_audit(guild.id, "dashboard", "case.release", f"case #{case_id}")
+            add_audit(guild.id, session.get("actor", "dashboard"), "case.release", f"case #{case_id}")
         elif action == "reopen":
             set_status(case_id, "open")
-            add_audit(guild.id, "dashboard", "case.reopen", f"case #{case_id}")
+            add_audit(guild.id, session.get("actor", "dashboard"), "case.reopen", f"case #{case_id}")
         else:
             raise web.HTTPNotFound()
         return web.HTTPFound(f"/cases/{case_id}?guild_id={guild.id}")
@@ -512,7 +546,7 @@ class DashboardServer:
                 gc.set(key, value)
                 changed.append(key)
         if changed:
-            add_audit(guild.id, "dashboard", "settings.update", ", ".join(changed))
+            add_audit(guild.id, session.get("actor", "dashboard"), "settings.update", ", ".join(changed))
         return web.HTTPFound(f"/settings?guild_id={guild.id}&saved=1")
 
     async def _api_stats(self, request: web.Request) -> web.Response:
@@ -588,21 +622,23 @@ class DashboardServer:
             self._runner = None
 
 
-def build_app(bot, token: str) -> web.Application:
+def build_app(bot, token: str, users: dict[str, str] | None = None) -> web.Application:
     """Build the aiohttp app without starting a listener (used by tests)."""
-    return DashboardServer(bot, token)._app
+    return DashboardServer(bot, token, users=users)._app
 
 
 async def start_dashboard(bot) -> DashboardServer | None:
-    token = os.getenv("DASHBOARD_TOKEN")
-    if not token:
-        log.info("Dashboard disabled: DASHBOARD_TOKEN is not set")
+    token = os.getenv("DASHBOARD_TOKEN", "")
+    users = _parse_dashboard_users(os.getenv("DASHBOARD_USERS", ""))
+    if not token and not users:
+        log.info("Dashboard disabled: set DASHBOARD_TOKEN or DASHBOARD_USERS")
         return None
     host = os.getenv("DASHBOARD_HOST", "127.0.0.1")
     try:
         port = int(os.getenv("DASHBOARD_PORT", "8080"))
     except ValueError:
         port = 8080
-    server = DashboardServer(bot, token, host, port)
+    server = DashboardServer(bot, token, host, port, users)
     await server.start()
+    log.info("Dashboard auth: %d named user(s), shared token %s", len(users), "enabled" if token else "disabled")
     return server
