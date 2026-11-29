@@ -218,6 +218,16 @@ class Monitor(commands.Cog, name="Monitor"):
 
     # ── Community reactions ──────────────────────────────────────────
 
+    def _can_moderate(self, payload: discord.RawReactionActionEvent) -> bool:
+        member = payload.member
+        if member is None and payload.guild_id:
+            guild = self.bot.get_guild(payload.guild_id)
+            member = guild.get_member(payload.user_id) if guild else None
+        if member is None:
+            return False
+        perms = member.guild_permissions
+        return perms.manage_messages or perms.manage_guild
+
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
         if payload.user_id == self.bot.user.id or not payload.guild_id:
@@ -259,7 +269,10 @@ class Monitor(commands.Cog, name="Monitor"):
             result["factors"].append(f"Report +{bonus}")
             if result["score"] >= gc.get("score_alert", 50):
                 result["is_scam"] = True
-                await execute_actions("scam", msg, result)
+                if self._can_moderate(payload):
+                    await execute_actions("scam", msg, result)
+                else:
+                    log.info("Report by non-moderator %d: actions skipped msg=%d", payload.user_id, msg.id)
                 await self._send_alert(msg, result, gc)
             else:
                 log.info("Report: msg=%d score=%d (under threshold)", msg.id, result["score"])
