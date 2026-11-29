@@ -458,10 +458,21 @@ class Detector:
                         continue
                     if resp.status != 200:
                         return None
-                    data = await resp.read()
-                    if len(data) > max_size:
-                        return None
-                    return data
+                    length = resp.headers.get("Content-Length")
+                    if length:
+                        try:
+                            if int(length) > max_size:
+                                return None
+                        except ValueError:
+                            pass
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in resp.content.iter_chunked(65536):
+                        total += len(chunk)
+                        if total > max_size:
+                            return None
+                        chunks.append(chunk)
+                    return b"".join(chunks)
             except (asyncio.TimeoutError, aiohttp.ClientError):
                 return None
         return None
