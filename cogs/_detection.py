@@ -46,6 +46,7 @@ _SESSION_DIR = Path("data/session")
 _SEEN_USERS_MAX = 10000
 _CROSSPOST_MAX = 1000
 _MEMO_OCR_MAX = 500
+_OCR_CACHE_MAX_FILES = 2000
 
 
 def _ocr_cache_key(data: bytes) -> str:
@@ -129,6 +130,14 @@ def _prune_caches() -> None:
     # OCR memo: cap size (pop oldest)
     while len(_MEMO_OCR) > _MEMO_OCR_MAX:
         _MEMO_OCR.pop(next(iter(_MEMO_OCR)))
+    # OCR disk cache: cap file count (oldest first)
+    if _OCR_CACHE_DIR.is_dir():
+        try:
+            files = sorted(_OCR_CACHE_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime)
+            for p in files[:max(0, len(files) - _OCR_CACHE_MAX_FILES)]:
+                p.unlink(missing_ok=True)
+        except OSError as exc:
+            log.debug("OCR cache prune failed: %s", exc)
     # Crosspost: prune expired
     stale = [h for h, entries in _crosspost.items() if all(now - t > 3600 for _, t in entries)]
     for h in stale:
