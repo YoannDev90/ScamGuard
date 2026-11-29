@@ -18,6 +18,7 @@ log = logging.getLogger("cogs.monitor")
 
 _COOLDOWN_CLEANUP_INTERVAL = 600
 _REPORTED_MAX = 10000
+_ACTIONED_MAX = 10000
 _reported: OrderedDict[int, None] = OrderedDict()
 
 
@@ -29,6 +30,7 @@ class Monitor(commands.Cog, name="Monitor"):
         self.detector = Detector(bot)
         self._cooldowns: dict[int, float] = {}
         self._last_cooldown_cleanup = 0.0
+        self._actioned: OrderedDict[int, None] = OrderedDict()
 
     async def cog_unload(self) -> None:
         await self.detector.close()
@@ -187,9 +189,13 @@ class Monitor(commands.Cog, name="Monitor"):
         actions = gc.get_actions(trigger)
         action_types = [a.get("type", "") for a in actions]
 
-        # Execute actions (always, cooldown or not)
-        if actions:
+        # Execute actions once per message (always, cooldown or not); edits must not
+        # re-run bans/kicks on a message that was already handled.
+        if actions and message.id not in self._actioned:
             await execute_actions(trigger, message, result)
+            self._actioned[message.id] = None
+            while len(self._actioned) > _ACTIONED_MAX:
+                self._actioned.popitem(last=False)
             sm.increment_actions()
             # Batch cleanup: if actions include delete, purge recent messages from same user
             if "delete" in action_types and message.channel.permissions_for(message.guild.me).manage_messages:
