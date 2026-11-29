@@ -67,27 +67,32 @@ Complete configuration reference → **[CONFIG.md](CONFIG.md)**
 
 The optional dashboard shows per-guild stats, recent cases, case notes, logs,
 the most useful settings and an audit log. Case pages can release quarantine or
-reopen a case. It is disabled unless `DASHBOARD_TOKEN` is set.
+reopen a case. It is disabled unless `DASHBOARD_TOKEN` or `DASHBOARD_USERS` is set.
 
 ```bash
 # .env
+# Shared token (audit actor is recorded as "dashboard")
 DASHBOARD_TOKEN="a-long-random-secret"
+# Optional: one named token per moderator, so the audit log records the real actor
+DASHBOARD_USERS="alice:alice-long-random-secret,bob:bob-long-random-secret"
 DASHBOARD_HOST=127.0.0.1   # keep localhost unless behind a TLS reverse proxy
 DASHBOARD_PORT=8080
 ```
 
-Open `http://127.0.0.1:8080`, sign in with the token, and use the guild selector
+Open `http://127.0.0.1:8080`, sign in with a token, and use the guild selector
 when the bot is in several servers. Sessions are HttpOnly, SameSite=Strict and
 expire after 8 hours. Settings forms are CSRF-protected. The JSON API accepts
-`Authorization: Bearer $DASHBOARD_TOKEN`:
+`Authorization: Bearer <token>` with either the shared token or a named token:
 
 ```bash
 curl -H "Authorization: Bearer $DASHBOARD_TOKEN" http://127.0.0.1:8080/api/stats
 curl -H "Authorization: Bearer $DASHBOARD_TOKEN" http://127.0.0.1:8080/api/cases
 ```
 
-Do not expose the dashboard directly on the public internet: put it behind a
-TLS reverse proxy and keep the token secret.
+The audit log keeps the last 500 entries per guild. Dashboard settings and case
+actions record the named token owner, or `dashboard` when the shared token is
+used. Do not expose the dashboard directly on the public internet: put it behind
+a TLS reverse proxy and keep the tokens secret.
 
 ## Tests
 

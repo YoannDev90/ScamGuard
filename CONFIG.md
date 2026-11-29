@@ -371,7 +371,8 @@ Before keyword matching, text is normalized: NFKC, invisible control characters 
 |----------|----------|-------------|
 | `DISCORD_TOKEN` | Yes | Bot token from dev portal |
 | `DEV_GUILD_ID` | No | Guild ID for instant command sync |
-| `DASHBOARD_TOKEN` | No | Enables the web dashboard; login and Bearer token |
+| `DASHBOARD_TOKEN` | No | Shared dashboard login and Bearer token; audit actor is `dashboard` |
+| `DASHBOARD_USERS` | No | Named dashboard tokens as `name:token,name2:token2`; audit records the name |
 | `DASHBOARD_HOST` | No | Dashboard bind address (default `127.0.0.1`) |
 | `DASHBOARD_PORT` | No | Dashboard port (default `8080`) |
 | `OPENAI_API_KEY` | For AI | OpenAI API key |
